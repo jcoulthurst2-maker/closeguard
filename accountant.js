@@ -188,6 +188,12 @@
     'continuity':'Match opening to prior closing balance',
     'validation-not-cleared':'Review the failed financial checks'
   };
+  function setOptionName(option, name) {
+    // The rendered option and accessibility tree may use different native
+    // representations. Keep both aligned; the review identifier never changes.
+    if (option.label !== name) option.label = name;
+    if (option.textContent !== name) option.textContent = name;
+  }
   function relabelExceptions() {
     for (const option of by('cg-close-exceptions').options) {
       const key = option.value;
@@ -197,9 +203,9 @@
         let code = '';
         try { code = JSON.parse(key.slice(11))[0]; } catch (_) {}
         const labels = {COUNT:'Check the transaction count',DUPLICATE:'Check duplicate transaction IDs',EXCHANGE_SIGN:'Check a transfer direction',CASH_EFFECT:'Check the transaction cash amount',DATE:'Confirm the statement date',VALUATION:'Check quantity and value'};
-        option.label = labels[code] || 'Investigate a failed financial check';
+        setOptionName(option, labels[code] || 'Investigate a failed financial check');
       } else if (exceptionNames[kind]) {
-        option.label = [exceptionNames[kind], /^\d{4}-\d{2}$/.test(period) ? period : '', ref.join(':')].filter(Boolean).join(' · ');
+        setOptionName(option, [exceptionNames[kind], /^\d{4}-\d{2}$/.test(period) ? period : '', ref.join(':')].filter(Boolean).join(' · '));
       }
     }
   }
