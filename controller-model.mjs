@@ -11,20 +11,32 @@ const cents=x=>{
 const money=x=>x===null||x===undefined?null:(x<0n?'-':'')+String((x<0n?-x:x)/100n)+'.'+String((x<0n?-x:x)%100n).padStart(2,'0');
 const delta=(a,b)=>a==null||b==null?null:a-b;
 const sum=(...xs)=>xs.some(x=>x==null)?null:xs.reduce((a,b)=>a+b,0n);
-const evidence=(e,source='Activity detail')=>({page:e?.page??null,row:e?.sourceRow??e?.row??null,hash:e?.rowHash??e?.hash??null,text:e?.evidenceText??e?.text??null,source});
-const listed=(e,source)=>e.page!=null||e.sourceRow!=null||e.row!=null||e.rowHash||e.hash||e.evidenceText||e.text?[evidence(e,source)]:[];
+const shortText=(value,max)=>typeof value==='string'?value.slice(0,max):null;
+const locator=value=>{
+ if(Number.isSafeInteger(value)&&value>0)return value;
+ if(typeof value==='string'&&/^\d{1,7}$/.test(value)&&Number(value)>0)return value;
+ return null;
+};
+const rowEvidence=(e,source='Activity detail')=>({page:locator(e?.page),row:locator(e?.sourceRow??e?.row),hash:shortText(e?.rowHash??e?.hash,128),text:shortText(e?.evidenceText??e?.text,4000),source});
+const hasLocator=e=>{const x=rowEvidence(e);return x.page!=null||x.row!=null||x.hash||x.text;};
+const extraEvidence=x=>x&&typeof x==='object'&&!Array.isArray(x)&&hasLocator(x);
 const prevMonth=(p)=>{const [y,m]=p.split('-').map(Number);return m===1?(y-1)+'-12':y+'-'+String(m-1).padStart(2,'0')};
 const onMoney=(x)=>x==null?'not supplied':money(x)+' USD';
 function namedValues(o){return Object.fromEntries(Object.entries(o??{}).map(([k,v])=>[k,money(cents(v))]))}
 
-export function buildCloseModel(packet,effectiveEvents=packet?.events,canValidate=true){
+export function buildCloseModel(packet,effectiveEvents=packet?.events,canValidate=true, sourceMode=null){
  const statements=Array.isArray(packet?.controls)?packet.controls:[];
  const original=Array.isArray(packet?.events)?packet.events:[];
  const applied=Array.isArray(effectiveEvents)?effectiveEvents:original;
  const originalById=new Map(original.map(e=>[e.id,e]));
  const ordered=[...statements].sort((a,b)=>String(a.period).localeCompare(String(b.period)));
  const periods=[],exceptions=[],hashes=new Set();
- const sourceKind=typeof packet?.label==='string'&&/synthetic/i.test(packet.label)?'Synthetic statement example':'Statement-supplied dataset';
+ // sourceMode is a runtime admission supplied by the PDF wrapper, never read
+ // from input. JSON dates, locators, source names and hashes are as supplied.
+ const direct=sourceMode==='fidelity-pdf'||sourceMode==='synthetic-pdf';
+ const sourceKind=sourceMode==='fidelity-pdf'?'Direct Fidelity PDF checks passed':sourceMode==='synthetic-pdf'?'Direct synthetic PDF checks passed':'Structured data only (loaded or imported JSON); figures and locators are as supplied and not independently PDF-verified';
+ const evidence=(e,source='Activity detail')=>rowEvidence(e,direct?source:source+' (as supplied; not PDF-verified)');
+ const listed=(e,source)=>hasLocator(e)?[evidence(e,source)]:[];
  let prior=null;
  function emit(list,period,kind,details){
   const id=kind+':'+(period??'scope')+(details.key==null?'':':'+details.key);
@@ -49,7 +61,9 @@ export function buildCloseModel(packet,effectiveEvents=packet?.events,canValidat
    }
    if(cash!==null&&dayOk(e.date,period)&&e.category!=='noncash_transfer')transactionDays.set(e.date,(transactionDays.get(e.date)??0n)+cash);
    counts.set(e.id,(counts.get(e.id)??0)+1);
-   const reportSource=[...listed(o),...(o.valueEvidence??[]).map(v=>evidence(v,'Valuation continuation')),...(o.settlementEvidence?[evidence(o.settlementEvidence,'Separate core settlement evidence')]:[])];
+   const values=Array.isArray(o.valueEvidence)?o.valueEvidence.slice(0,64).filter(extraEvidence):[];
+   const settlement=extraEvidence(o.settlementEvidence)?o.settlementEvidence:null;
+   const reportSource=[...listed(o),...values.map(v=>evidence(v,'Valuation continuation')),...(settlement?[evidence(settlement,'Separate core settlement evidence')]:[])];
    let treatment='Retain signed movement as recorded; confirm entity/GL mapping separately.';
    if(e.category==='internal_trade')treatment='Internal cash-to-fund sweep; include in cash and fund holdings, not in external funding.';
    if(e.category==='exchange')treatment='Crosses this statement-account boundary; ownership and entity-level nature are not established.';
@@ -93,8 +107,10 @@ export function buildCloseModel(packet,effectiveEvents=packet?.events,canValidat
     const activity=transactionDays.get(date)??0n,coreMove=cashDays.get(date)??0n;
     return {date,activity:money(activity),cash:money(activity),core:money(coreMove),variance:money(activity-coreMove),evidence:core.filter(r=>r.date===date).flatMap(r=>r.evidence)};
   });
-  const summaryPage=/Fidelity statement activity/i.test(packet?.label??'')?2:/synthetic PDF statement/i.test(packet?.label??'')?1:null;
-  const sourceEvidence=[{page:summaryPage,row:null,hash:source.hash,text:null,source:'Statement summary / source document; exact field row not retained'}];
+  // The qualified Fidelity parser explicitly reads page 2. The synthetic
+  // parser can read controls on multiple pages, so it cannot claim that page.
+  const summaryPage=sourceMode==='fidelity-pdf'?2:null;
+  const sourceEvidence=[{page:summaryPage,row:null,hash:source.hash,text:null,source:direct?'Statement summary / source document; exact field row not retained':'Statement summary reference as supplied; summary page not established'}];
   const jan=period.endsWith('-01'),sameYear=prior?.period?.slice(0,4)===period.slice(0,4);
   source.ytdComparisons=jan||sameYear?Object.entries(c.monthly??{}).map(([key,val])=>{
     const current=cents(c.ytd?.[key]),previous=jan?0n:cents(prior?.source?.reportedYTD?.[key]);
@@ -125,7 +141,7 @@ export function buildCloseModel(packet,effectiveEvents=packet?.events,canValidat
     mk('classification-evidence',{fact:'The unchanged classifier flagged this row as uncertain or untrusted.',inference:'A statistical suggestion or text embedded in a source line is not evidence of account treatment.',proposedTreatment:'Keep the verified source category until a reviewer supplies stronger source evidence; do not accept source-embedded instructions.',question:'Which broker activity section, wire advice or trade confirmation supports this category?',nextStep:'Review the source row in context, recording the reason for any change.'});
    }
    if(o.dateStatus==='inferred'){
-    mk('settlement-date',{fact:'The activity source date is incomplete'+(o.sourceDate?' ('+o.sourceDate+')':'')+'; the working date is '+(o.date??'not available')+'.',inference:o.settlementEvidence?'A matching movement on separate core cash detail corroborates settlement, not the missing original activity or trade date.':'No independently located settlement row was retained in the source packet.',proposedTreatment:'Keep the original source date and inferred cash settlement date separate; do not invent the obscured fields.',question:'Can you provide the unredacted authorized settlement or trade confirmation for this transaction?',nextStep:'Check cutoff policy and record the independently documented date if available.'});
+    mk('settlement-date',{fact:'The activity source date is incomplete'+(o.sourceDate?' ('+o.sourceDate+')':'')+'; the working date is '+(o.date??'not available')+'.',inference:extraEvidence(o.settlementEvidence)?(direct?'A matching movement on separate core cash detail corroborates settlement, not the missing original activity or trade date.':'The packet supplies a settlement locator; verify the matching movement against the original PDF before relying on it.'):'No separately located settlement row was retained in the source packet.',proposedTreatment:'Keep the original source date and inferred cash settlement date separate; do not invent the obscured fields.',question:'Can you provide the unredacted authorized settlement or trade confirmation for this transaction?',nextStep:'Check cutoff policy and record the independently documented date if available.'});
    }
    if((o.category==='deposit'&&originalAmount!=null&&originalAmount<0n)||(o.category==='withdrawal'&&originalAmount!=null&&originalAmount>0n)){
     const alternatives=events.filter(q=>q.id!==e.id&&q.sourceCategory===o.category&&cents(q.amount)===-originalAmount);
@@ -134,8 +150,8 @@ export function buildCloseModel(packet,effectiveEvents=packet?.events,canValidat
    if(o.category==='noncash_transfer'||o.category==='equity_sale'){
     mk('security-treatment',{fact:'The statement records '+o.category.replaceAll('_',' ')+' of '+onMoney(originalAmount)+' with cash effect '+onMoney(cents(o.cash))+(o.quantity!=null&&o.price!=null?' and quantity × price '+o.quantity+' × '+o.price: '')+'.',inference:'The supported account-level valuation can reconcile, but entity carrying value, beneficial ownership and realized-vs-unrealized treatment are not established.',proposedTreatment:'Use transfer valuation and disposition proceeds for the statement-only roll-forward; do not add historical/tax gain separately or draft a client entry from this alone.',question:o.category==='equity_sale'?'Can you provide trade confirmation and carrying-value support for this disposal?':'Can you provide the custody transfer confirmation and prove ownership of the other account?',nextStep:'Match custody/trade evidence to the counterparty and refer chart-of-accounts and policy treatment to the Controller.'});
    }
-   if(o.category==='exchange'&&originalAmount!=null&&originalAmount>=100000000n&&!o.dateStatus?.includes('inferred')){
-    mk('large-account-transfer',{fact:'Other-account exchange of '+onMoney(originalAmount)+' crossed the statement account boundary.',inference:'It may be a same-entity transfer; amount and source wording do not prove entity ownership or authorization.',proposedTreatment:'Keep it as an account-boundary movement; do not label it as revenue or a contribution.',question:'Who legally owns the source brokerage account for this movement?',nextStep:'Obtain the other account statement and match the exact transfer or custody reference.'});
+   if(o.category==='exchange'&&originalAmount!=null&&(originalAmount<0n?-originalAmount:originalAmount)>=100000000n){
+    mk('large-account-transfer',{fact:'The activity records a signed other-account exchange of '+onMoney(originalAmount)+' ('+(originalAmount<0n?'outflow':'inflow')+').',inference:'The illustrative amount threshold flags evidence follow-up, not client materiality. It may be a same-entity transfer; amount and wording do not prove ownership or authorization.',proposedTreatment:'Keep it as an account-boundary movement; do not label it as revenue or a contribution.',question:'Who legally owns the '+(originalAmount<0n?'receiving':'sending')+' brokerage account for this movement?',nextStep:'Obtain the other account statement and match the exact transfer or custody reference.'});
    }
    if(o.category!=='exchange'&&o.category!=='internal_trade'&&o.category!=='equity_sale'&&o.category!=='noncash_transfer'&&value!=null&&(value<0n?-value:value)>=100000000n&&!(o.category==='deposit'&&value<0n)&&!(o.category==='withdrawal'&&value>0n)){
     mk('large-cash-movement',{fact:'The activity detail records '+o.category+' of '+onMoney(value)+'.',inference:'The illustrative amount threshold flags business authorization review, not a financial misstatement.',proposedTreatment:'Keep the signed source amount while approval evidence remains open.',question:'Which bank wire confirmation and authorization correspond to this movement?',nextStep:'Match the amount and reference to approved payment records.'});
@@ -148,9 +164,9 @@ export function buildCloseModel(packet,effectiveEvents=packet?.events,canValidat
  }
  const global=(k,d)=>emit(exceptions,null,k,d);
  if(periods.length){
-  global('statement-scope',{fact:'Inputs are limited to '+sourceKind.toLowerCase()+'; no independent GL, bank/custody confirmation or accounting policy is in the input.',inference:'A tie shows agreement to supplied statement controls only, not a GAAP conclusion, GL substantiation, payment authorization or Controller approval.',proposedTreatment:'Keep GL/accounting-policy disposition open; do not post or claim client approval.',question:'Can the Controller provide the independently sourced GL extract and the approved accounting policy for this account?',nextStep:'Reconcile the separate GL to the statement and request explicit approval outside this analysis.'});
+  global('statement-scope',{fact:sourceKind+'. No independent GL, bank/custody confirmation or accounting policy is in the input.',inference:'A tie shows agreement to supplied statement controls only, not a GAAP conclusion, GL substantiation, payment authorization or Controller approval.',proposedTreatment:'Keep GL/accounting-policy disposition open; do not post or claim client approval.',question:'Can the Controller provide the independently sourced GL extract and the approved accounting policy for this account?',nextStep:'Reconcile the separate GL to the statement and request explicit approval outside this analysis.'});
   global('account-identity',{fact:'Matching statements to one authorized account depends on operator confirmation.',inference:'Redaction or matching balances cannot authenticate account identity or detect all same-net omissions.',proposedTreatment:'Retain original source references and maintain a statement-only scope.',question:'Can the authorized custodian confirm these documents relate to the same account?',nextStep:'Match official account records without attempting to undo redaction.'});
  }
  const controlsPass=!!periods.length&&canValidate&&periods.every(p=>p.controlsPass);
- return {periods,exceptions,controlsPass,validationEnabled:!!canValidate,eventCount:periods.reduce((n,p)=>n+p.events.length,0),scope:'Statement-only; no GL tie, posting or Controller approval.'};
+ return {periods,exceptions,controlsPass,sourceKind,validationEnabled:!!canValidate,eventCount:periods.reduce((n,p)=>n+p.events.length,0),scope:'Statement-only; no GL tie, posting or Controller approval.'};
 }

@@ -16,6 +16,11 @@
     {title:'Pilot measurement',lines:['Time a manual close and the assisted close from obtaining the identical statement set through a reviewer-ready package. Count document handling, exceptions investigated, factual corrections, and reviewer rework. Run both on the same case; do not count a GL tie or approval the tool did not perform.']}
   ];
   let api=null, state=null, packet=null, notes=[], sourceDigest=null, excMap=new Map(), diagnostics=[];
+  let controlKey=null, controlDigest=null;
+  const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),n=>n.toString(16).padStart(2,'0')).join('');
+  const legacyDiagnostic=id=>/^control:/.test(id);
+  const contextBound=id=>/^(control-v2|statement-control|validation-not-cleared|incomplete-activity|continuity):/.test(id);
+  const noteApplies=(n,e)=>n.id===e?.id&&(e.blocking?!!controlDigest&&n.context===controlDigest:n.context==null);
   const fmt=x=>x==null?'Not established':x;
   const str=x=>x==null?'':String(x);
   const titleCase=x=>str(x).replaceAll('_',' ');
@@ -36,10 +41,10 @@
   }
   function showException(){
     const e=excMap.get(id('exceptions').value), node=id('exception');
-    id('record').disabled=!e;
+    id('record').disabled=!e||(e.blocking&&!controlDigest);
     node.replaceChildren();
     if(!e)return;
-    const last=notes.filter(n=>n.id===e.id).at(-1);
+    const last=notes.filter(n=>noteApplies(n,e)).at(-1);
     node.append(el('p','Status: '+(last?disposition[last.disposition]+' (local note only)':e.status||'Open')));
     summarizeException(e).forEach(line=>node.append(el('p',line)));
   }
@@ -47,19 +52,43 @@
     const selected=id('period').value, inScope=n=>selected==='all'||excMap.get(n.id)?.period==null||excMap.get(n.id)?.period===selected;
     const rows=notes.filter(inScope);
     if(!rows.length)id('history').replaceChildren();
-    else table('cg-close-history',['Recorded (UTC)','Exception','Disposition','Evidence / next action'],rows.map(n=>[n.at,n.id,disposition[n.disposition],n.note]));
+    else table('cg-close-history',['Recorded (UTC)','Exception','Disposition','Applies in this review','Evidence / next action'],rows.map(n=>[n.at,n.id,disposition[n.disposition],noteApplies(n,excMap.get(n.id))?'Current evidence':'Archived; different review state',n.note]));
     id('review-export').disabled=!notes.length||!sourceDigest;
     id('review-import').disabled=!sourceDigest;
   }
   function addDiagnostics(){
-    diagnostics=(result?.errors||[]).map((err,i)=>({
-      id:'control:'+err.code+':'+i,period:null,kind:'control failure',status:'Blocked',fact:err.code+' · '+err.msg,
+    // Identical diagnostics without more specific evidence intentionally coalesce.
+    // The exact message is useful but insufficient alone: same-code failures on
+    // two different rows can yield identical messages, so their notes also bind
+    // to the complete effective category state.
+    diagnostics=[...new Map((result?.errors||[]).map(err=>{
+      const key='control-v2:'+JSON.stringify([err.code,err.msg]);
+      return [key,{
+      id:key,period:null,kind:'control failure',status:'Blocked',blocking:true,fact:err.code+' · '+err.msg,
       inference:'A classification note alone does not establish that this control is correct.',
       proposedTreatment:'Do not book an adjustment to force a tie.',
       question:'Which line, category, or source control explains this exact discrepancy?',
       nextStep:'Inspect the original statement and Studio control detail; correct or reload the source.',
       evidence:[]
-    }));
+    }]})).values()];
+  }
+  function updateControlContext(effectiveEvents){
+    const key=excMap.size&&[...excMap.values()].some(e=>e.blocking)?JSON.stringify(effectiveEvents.map(e=>[e.id,e.category]).sort(([a],[b])=>a<b?-1:a>b?1:0)):null;
+    if(key===controlKey)return;
+    controlKey=key;controlDigest=null;
+    if(!key||!globalThis.crypto?.subtle)return;
+    const pinned=packet;
+    digest(key).then(value=>{
+      if(packet!==pinned||controlKey!==key)return;
+      controlDigest=value;showException();renderNotes();setCloseStatus();
+    }).catch(()=>{if(packet===pinned&&controlKey===key)text('message','Control note recording is unavailable: the review state could not be fingerprinted.');});
+  }
+  function setCloseStatus(){
+    const periods=selectedPeriods(), tied=!!(result?.pass&&state.controlsPass!==false);
+    const extras=visibleExceptions();
+    const remaining=extras.filter(e=>!notes.some(n=>noteApplies(n,e))).length;
+    text('status',(tied?'Statement controls tie against supplied evidence.':'Blocked: at least one financial or source control did not tie.')+
+      ' '+state.sourceKind+'. '+periods.length+' of '+state.periods.length+' loaded month(s) shown. '+extras.length+' review item(s), '+remaining+' without a local note. GL and approval not verified.');
   }
   function redraw(){
     if(!api)return;
@@ -72,10 +101,7 @@
       return;
     }
     const periods=selectedPeriods(), tied=!!(result?.pass&&state.controlsPass!==false);
-    const extras=visibleExceptions();
-    const remaining=extras.filter(e=>!notes.some(n=>n.id===e.id)).length;
-    text('status',(tied?'Statement controls tie against supplied evidence.':'Blocked: at least one financial or source control did not tie.')+
-      ' '+periods.length+' of '+state.periods.length+' loaded month(s) shown. '+extras.length+' review item(s), '+remaining+' without a local note. GL and approval not verified.');
+    setCloseStatus();
     table('cg-close-summary',['Period',...fields.map(x=>x[1])],periods.map(p=>[p.period,...fields.map(([key])=>fmt(p.report[key]))]));
     id('workpaper').disabled=!tied;id('memo').disabled=false;id('procedure').disabled=false;
     setSelectable();renderNotes();
@@ -85,27 +111,29 @@
     const same=packet===original;
     const before=id('period').value;
     if(!same){
-      packet=original;notes=[];sourceDigest=null;id('note').value='';id('review-import').value='';
+      packet=original;notes=[];sourceDigest=null;controlKey=null;controlDigest=null;id('note').value='';id('review-import').value='';
       id('exceptions').value='';text('message','');
       if(packet&&globalThis.crypto?.subtle){
         const pinned=packet;
         // Bind the log to this exact source/evidence payload, not merely the account label or row IDs.
-        crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(pinned))).then(d=>{
+        digest(JSON.stringify(pinned)).then(value=>{
           if(packet!==pinned)return;
-          sourceDigest=Array.from(new Uint8Array(d),n=>n.toString(16).padStart(2,'0')).join('');
+          sourceDigest=value;
           renderNotes();
         }).catch(()=>{if(packet===pinned)text('message','Exception log replay is unavailable: the source fingerprint could not be created.');});
       }
     }
     try{
-      state=original&&result?api.buildCloseModel(original,result.all??data?.events??original.events,result.pass):null;
+      const effectiveEvents=result?.all??data?.events??original?.events??[];
+      state=original&&result?api.buildCloseModel(original,effectiveEvents,result.pass,directPdfQualification.get(original)):null;
       addDiagnostics();
       excMap=new Map([...(state?.exceptions||[]),...diagnostics].map(e=>[e.id,e]));
+      updateControlContext(effectiveEvents);
       id('period').replaceChildren(option('all','All loaded months'),...(state?.periods||[]).map(p=>option(p.period,p.period)));
       if(same&&state?.periods.some(p=>p.period===before))id('period').value=before;
       redraw();
     }catch(_){
-      state=null;excMap=new Map();redraw();
+      state=null;excMap=new Map();controlKey=null;controlDigest=null;redraw();
       text('status','Controller workpaper could not be generated. Studio controls and original exports remain available.');
     }
   }
@@ -130,16 +158,16 @@
     const ytd=periods.flatMap(p=>(p.source.ytdComparisons||[]).map(x=>[p.period,x.key,moneyCell(x.reportedMonthly),moneyCell(x.ytdMovement),moneyCell(x.variance)]));
     const gross=periods.flatMap(p=>Object.entries(p.report.gross||{}).map(([k,v])=>[p.period,k,moneyCell(v)]));
     const sheets=[
-      {name:'Rollforward',rows:[['Statement-only workpaper. No GL substantiation, posting or approval.'],['USD. Signed movements. Internal sweeps excluded from external activity.'],
+      {name:'Rollforward',rows:[['Statement-only workpaper. No GL substantiation, posting or approval.'],[state.sourceKind+'. USD; signed movements. Internal sweeps excluded from external activity.'],
         ['Period',...fields.map(x=>x[1]),'Cash open','Cash close','Fund open','Fund close','Dividends','Interest','Other account exchanges','Noncash transfers','Internal sweeps (net cash impact)','Reported investment change','Calculated investment change','Investment variance'],
         ...periods.map(p=>[p.period,...fields.map(([key])=>moneyCell(p.report[key])),...['cashOpen','cashClose','fundOpen','fundClose','dividends','interest','exchanges','noncashTransfers','sweeps','reportedInvestment','calculatedInvestment','investmentVariance'].map(x=>moneyCell(p.report[x]))])]},
       {name:'Activity',rows:[['Period','Event ID','Activity date','Date status','Source date','Page','Row','Description','Original category','Current category','Amount USD','Cash effect USD','Quantity','Unit price','Source','Row SHA-256','Source, valuation and settlement evidence','Proposed statement treatment'],...activity]},
       {name:'Running cash',rows:[['Period','Date','Change USD','Reported balance USD','Calculated balance USD','Variance USD','Page','Source row'],...periods.flatMap(p=>p.core.map(r=>[p.period,r.date,moneyCell(r.change),moneyCell(r.balance??r.reported),moneyCell(r.calculated),moneyCell(r.variance),r.page,r.sourceRow??r.row]))]},
       {name:'Daily checks',rows:[['Period','Date','Economic cash USD','Core cash USD','Variance USD'],...periods.flatMap(p=>p.daily.map(r=>[p.period,r.date,moneyCell(r.activity??r.economic??r.calculated??r.activityCash),moneyCell(r.core??r.reported??r.coreCash),moneyCell(r.variance)]))]},
       {name:'Statement controls',rows:[['Period','Group','Supplied control','Reported USD'],...periods.flatMap(controlRows)]},
-      {name:'Source manifest',rows:[['Period','Source label','Pages','Source SHA-256','Provenance (as supplied)','Expected event rows','Observed event rows','Count basis'],...periods.map(p=>{const c=sourceByPeriod.get(p.period);return [p.period,c.sourceName,c.pages,c.sourceHash,c.controlProvenance,p.completeness.expected,p.completeness.observed,p.source.countBasis]})]},
+      {name:'Source manifest',rows:[['Period','Source label','Pages','Source SHA-256','Provenance (as supplied)','Expected event rows','Observed event rows','Count basis','Evidence qualification'],...periods.map(p=>{const c=sourceByPeriod.get(p.period);return [p.period,c.sourceName,c.pages,c.sourceHash,c.controlProvenance,p.completeness.expected,p.completeness.observed,p.source.countBasis,p.source.scope]})]},
       {name:'Exceptions',rows:[['Period','Exception ID','Type','Evidence status','Observed fact','Inference','Proposed treatment','Question','Next action','Evidence references'],...exceptions.map(e=>[e.period,e.id,titleCase(e.kind),e.status,e.fact,e.inference,e.proposedTreatment,e.question,e.nextStep,(e.evidence||[]).map(evidenceText).join('\n')])]},
-      {name:'Review log',rows:[['Log','UTC timestamp','Exception or transaction','Decision','Evidence or reason'],...notes.filter(n=>exceptions.some(e=>e.id===n.id)).map(n=>['Controller note (not sign-off)',n.at,n.id,disposition[n.disposition],n.note]),...history.filter(h=>periodSet.has(original.events.find(e=>e.id===(h.id??h.eventId))?.period)).map(h=>['Studio classification (not sign-off)',h.at??h.timestamp,h.id??h.eventId,[h.action,h.before+' → '+h.after,h.reviewer].filter(Boolean).join(' · '),h.reason])]}
+      {name:'Review log',rows:[['Log','UTC timestamp','Exception or transaction','Decision','Evidence or reason'],...notes.filter(n=>exceptions.some(e=>noteApplies(n,e))).map(n=>['Controller note (not sign-off)',n.at,n.id,disposition[n.disposition],n.note]),...history.filter(h=>periodSet.has(original.events.find(e=>e.id===(h.id??h.eventId))?.period)).map(h=>['Studio classification (not sign-off)',h.at??h.timestamp,h.id??h.eventId,[h.action,h.before+' → '+h.after,h.reviewer].filter(Boolean).join(' · '),h.reason])]}
     ];
     if(comparisons.length)sheets.splice(5,0,{name:'Control comparison',rows:[['Period','Control','Calculated USD','Reported USD','Variance USD','Basis / limitation'],...comparisons]});
     if(ytd.length)sheets.push({name:'YTD checks',rows:[['Period','Control','Reported month USD','YTD movement USD','Variance USD'],...ytd]});
@@ -156,10 +184,10 @@
     const firstOfKind=substantial.filter((e,i)=>substantial.findIndex(x=>x.kind===e.kind)===i);
     const highlights=[...firstOfKind,...substantial.filter(e=>!firstOfKind.includes(e))].slice(0,6);
     const analysisLines=periods.map(p=>{const r=p.report;return p.period+': interest USD '+fmt(r.interest)+'; dividends USD '+fmt(r.dividends)+'; signed fees USD '+fmt(r.fees)+'; market movement USD '+fmt(r.market)+'; signed net cash effect of internal sweeps USD '+fmt(r.sweeps)+'. Sweeps stay within the brokerage account.'});
-    const sections=[{title:'Decision needed',lines:[tied?'Statement controls tie for the loaded set; Controller review and independent GL reconciliation remain open.':'DRAFT – financial or source controls did not tie. Do not release as a validated schedule.','Source set: '+periods.length+' displayed month(s) of '+state.periods.length+' loaded; confirm expected dates and account separately.',...lines]},
+    const sections=[{title:'Decision needed',lines:[tied?'Statement controls tie for the loaded set; Controller review and independent GL reconciliation remain open.':'DRAFT – financial or source controls did not tie. Do not release as a validated schedule.',state.sourceKind+'.','Source set: '+periods.length+' displayed month(s) of '+state.periods.length+' loaded; confirm expected dates and account separately.',...lines]},
       {title:'What drove movement',lines:analysisLines},
       {title:'Unusual activity and exceptions',lines:[substantial.length?substantial.length+' flagged evidence or control item(s); '+highlights.length+' highlighted below. Detailed rows and annotations are in the workpaper when controls allow export.':'No transaction-level anomalies highlighted by these rules. This does not replace review.']},
-      ...highlights.map(e=>({title:(e.period||'Cross-period')+' · '+titleCase(e.kind),lines:[e.fact,e.inference?'Inference: '+e.inference:'',e.proposedTreatment?'Proposed treatment: '+e.proposedTreatment:'',e.question?'Ask: '+e.question:'', e.nextStep?'Next: '+e.nextStep:'', ...(e.evidence||[]).filter(v=>v.page!=null).slice(0,3).map(v=>'Source: page '+v.page+(v.row==null?'':', row '+v.row)+'.'),...(notes.filter(n=>n.id===e.id).slice(-1).map(n=>'Local note ('+disposition[n.disposition]+'): '+n.note))].filter(Boolean)})),
+      ...highlights.map(e=>({title:(e.period||'Cross-period')+' · '+titleCase(e.kind),lines:[e.fact,e.inference?'Inference: '+e.inference:'',e.proposedTreatment?'Proposed treatment: '+e.proposedTreatment:'',e.question?'Ask: '+e.question:'', e.nextStep?'Next: '+e.nextStep:'', ...(e.evidence||[]).filter(v=>v.page!=null).slice(0,3).map(v=>'Source: '+v.source+' · page '+v.page+(v.row==null?'':', row '+v.row)+'.'),...(notes.filter(n=>noteApplies(n,e)).slice(-1).map(n=>'Local note ('+disposition[n.disposition]+'): '+n.note))].filter(Boolean)})),
       {title:'Open close requirements',lines:[...ex.filter(e=>e.period==null&&e.kind!=='control failure').slice(0,12).map(e=>[e.fact,e.question,e.nextStep].filter(Boolean).join(' ')),'Obtain authorized GL, prior-close and supporting evidence where applicable. No client policy, GL, journal posting, or approval is represented.']}
     ];
     return sections;
@@ -167,11 +195,17 @@
   function validateNotes(imported){
     if(!sourceDigest||!imported||imported.format!==format||imported.sourceDigest!==sourceDigest||!Array.isArray(imported.notes)||imported.notes.length>maxNotes)
       throw Error('The exception log does not match this exact statement dataset.');
-    return imported.notes.map(n=>{
-      if(!n||typeof n.id!=='string'||!excMap.has(n.id)||typeof n.disposition!=='string'||!Object.hasOwn(disposition,n.disposition)||typeof n.note!=='string'||n.note.trim().length<8||n.note.length>600||typeof n.at!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(n.at)||!Number.isFinite(Date.parse(n.at)))
-        throw Error('Invalid exception-log entry or an exception no longer present in this review state.');
-      return {id:n.id,disposition:n.disposition,note:n.note.trim(),at:n.at};
-    });
+    const incoming=[];let skipped=0;
+    for(const n of imported.notes){
+      if(!n||typeof n.id!=='string'||n.id.length>1024||typeof n.disposition!=='string'||!Object.hasOwn(disposition,n.disposition)||typeof n.note!=='string'||n.note.trim().length<8||n.note.length>600||typeof n.at!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(n.at)||!Number.isFinite(Date.parse(n.at)))
+        throw Error('Invalid exception-log entry.');
+      const isControl=contextBound(n.id);
+      if(legacyDiagnostic(n.id)||(isControl&&n.context==null)){skipped++;continue;}
+      if(isControl?!(/^[0-9a-f]{64}$/).test(n.context??''):n.context!=null||!excMap.has(n.id))
+        throw Error('Invalid control fingerprint or an unrecognized exception.');
+      incoming.push({id:n.id,disposition:n.disposition,note:n.note.trim(),at:n.at,...(isControl?{context:n.context}:{})});
+    }
+    return {incoming,skipped};
   }
   id('period').onchange=()=>{id('note').value='';redraw()};
   id('exceptions').onchange=()=>{id('note').value='';showException()};
@@ -179,7 +213,8 @@
     const e=excMap.get(id('exceptions').value), note=id('note').value.trim(), choice=id('disposition').value;
     if(!e||!Object.hasOwn(disposition,choice)||note.length<8||note.length>600){text('message','Enter an evidence reference or specific next action (8–600 characters).');return}
     if(notes.length>=maxNotes){text('message','This local log has reached its limit. Export it before clearing this session.');return}
-    notes.push({id:e.id,disposition:choice,note,at:new Date().toISOString()});
+    if(e.blocking&&!controlDigest){text('message','Wait for the effective control state fingerprint before recording.');return;}
+    notes.push({id:e.id,disposition:choice,note,at:new Date().toISOString(),...(e.blocking?{context:controlDigest}:{})});
     id('note').value='';text('message','Local disposition recorded. Financial and independent evidence requirements are unchanged.');
     redraw();
   };
@@ -191,13 +226,14 @@
       if(f.size>1500000)throw Error('The exception log exceeds the size limit.');
       const decoded=JSON.parse(await f.text());
       if(pinned!==packet)throw Error('The source dataset changed during import.');
-      const incoming=validateNotes(decoded);
+      const {incoming,skipped}=validateNotes(decoded);
       // Merge exact duplicates only, then validate before committing the local log.
-      const key=n=>JSON.stringify([n.id,n.disposition,n.note,n.at]);
+      const key=n=>JSON.stringify([n.id,n.disposition,n.note,n.at,n.context??null]);
       const merged=new Map([...notes,...incoming].map(n=>[key(n),n]));
       if(merged.size>maxNotes)throw Error('Merged history exceeds the note limit.');
       notes=[...merged.values()].sort((a,b)=>a.at.localeCompare(b.at));
-      text('message','Exception log replayed for the matching statement dataset. No control status changed.');
+      text('message','Exception log replayed for the matching statement dataset. No control status changed.'+
+        (skipped?' '+skipped+' ambiguous legacy control note(s) not attached; keep the original log for manual review.':''));
       redraw();
     }catch(error){text('message','Import blocked: '+error.message)}
   };
@@ -207,6 +243,7 @@
   }catch(_){text('message','Workpaper export failed. The original Studio exports remain available.')}};
   id('memo').onclick=()=>{if(state)save('closeguard-review-memo-'+fileScope()+'.html',api.documentHtml('Brokerage close · review memo',memoSections()),'text/html;charset=utf-8')};
   id('procedure').onclick=()=>{if(api)save('closeguard-month-end-procedure.html',api.documentHtml('Brokerage month-end · reusable procedure',procedures),'text/html;charset=utf-8')};
+  document.addEventListener('closeguard-pdf-admitted',refresh);
   const oldRender=render, oldClear=clear;
   render=function(){oldRender();refresh()};
   clear=function(){oldClear();refresh()};
