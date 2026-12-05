@@ -1,0 +1,176 @@
+/* Build local, inert Controller exports. No dependency, network or persistence. */
+const enc = new TextEncoder();
+const NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+const PKG = 'http://schemas.openxmlformats.org/package/2006/relationships';
+const prolog = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+const htmlEscape = (value) => String(value).replace(/[&<>"']/g, (c) =>
+  ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const xmlClean = (value) => String(value).replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '\ufffd');
+const xml = (value) => htmlEscape(xmlClean(value)).replace(/\r/g, '&#13;');
+
+// CSV is a convenience export, not the richer evidence workbook. Force every
+// formula-like text field to be literal even after spreadsheet whitespace trim.
+function csvCell(value) {
+  if (value == null) return '""';
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value)) throw new Error('CSV requires a finite number.');
+    return String(value);
+  }
+  if (typeof value === 'bigint') return String(value);
+  let s = String(value).replace(/\0/g, '\ufffd');
+  const leadingTrim = /^[\p{White_Space}\p{Default_Ignorable_Code_Point}\u0000-\u0020\u007f-\u009f]*/u;
+  const first = s.replace(leadingTrim, '').slice(0, 1);
+  if (/[=+\-@＝＋－＠]/u.test(first) || /^[\u0009\u000a\u000d]/u.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
+export function csv(rows) {
+  if (!Array.isArray(rows)) throw new Error('CSV requires rows.');
+  return rows.map(row => row.map(csvCell).join(',')).join('\r\n') + (rows.length ? '\r\n' : '');
+}
+
+export function documentHtml(title, sections) {
+  if (!Array.isArray(sections)) throw new Error('Document requires sections.');
+  const safeTitle = htmlEscape(title);
+  const content = sections.map(({title, lines}) =>
+    '<section><h2>' + htmlEscape(title) + '</h2>' +
+    lines.map(line => '<p>' + htmlEscape(line) + '</p>').join('') + '</section>').join('');
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+    '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
+    '<meta name="referrer" content="no-referrer"><title>' + safeTitle + '</title>' +
+    '<style>body{box-sizing:border-box;margin:0 auto;padding:1.25rem;max-width:52rem;font:15px/1.55 system-ui,sans-serif;color:#182b35}h1{font-size:1.7em;line-height:1.2}h2{font-size:1.1em;margin-top:1.6em;break-after:avoid}p{margin:.4em 0;white-space:pre-wrap;overflow-wrap:anywhere;orphans:3;widows:3}@media print{body{padding:0;color:#000}h1{font-size:16pt}body{font-size:10pt}}</style>' +
+    '</head><body><main><h1>' + safeTitle + '</h1>' + content + '</main></body></html>';
+}
+
+const crcTable = Uint32Array.from({length:256}, (_, n) => {
+  for (let k = 0; k < 8; k++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+  return n >>> 0;
+});
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (const b of bytes) crc = (crc >>> 8) ^ crcTable[(crc ^ b) & 255];
+  return (crc ^ 0xffffffff) >>> 0;
+}
+function header(length, fields) {
+  const bytes = new Uint8Array(length);
+  const view = new DataView(bytes.buffer);
+  for (const [offset, size, value] of fields) {
+    if (size === 2) view.setUint16(offset, value, true);
+    else view.setUint32(offset, value, true);
+  }
+  return bytes;
+}
+function zip(entries) {
+  // Stored entries are broadly compatible and deterministic. No ZIP64 needed
+  // for bounded local workpapers. Use fixed valid DOS date 1980-01-01.
+  let address = 0;
+  let directorySize = 0;
+  const parts = [];
+  const directory = [];
+  for (const [path, content] of entries) {
+    const name = enc.encode(path), payload = enc.encode(content);
+    const n = payload.length, crc = crc32(payload), flag = 0x0800;
+    const lo = header(30, [[0,4,0x04034b50],[4,2,20],[6,2,flag],[12,2,33],
+      [14,4,crc],[18,4,n],[22,4,n],[26,2,name.length]]);
+    const cd = header(46, [[0,4,0x02014b50],[4,2,20],[6,2,20],[8,2,flag],[14,2,33],
+      [16,4,crc],[20,4,n],[24,4,n],[28,2,name.length],[42,4,address]]);
+    parts.push(lo, name, payload);
+    directory.push(cd, name);
+    address += lo.length + name.length + n;
+    directorySize += cd.length + name.length;
+    if (address + directorySize > 0x0fffffff) throw new Error('Workpaper exceeds export size limit.');
+  }
+  const end = header(22, [[0,4,0x06054b50],[8,2,entries.length],[10,2,entries.length],
+    [12,4,directorySize],[16,4,address]]);
+  const result = new Uint8Array(address + directorySize + end.length);
+  let index = 0;
+  for (const p of [...parts, ...directory, end]) {
+    result.set(p, index);
+    index += p.length;
+  }
+  return result;
+}
+function cellColumn(column) {
+  let name = '';
+  for (let n = column + 1; n; n = Math.floor((n - 1) / 26)) {
+    name = String.fromCharCode(65 + (n - 1) % 26) + name;
+  }
+  return name;
+}
+function inline(value) {
+  // Excel reserves _xNNNN_ escape sequences inside inline strings. Escape a
+  // literal leading underscore so source text like "_x0041_" survives.
+  return xml(String(value).replace(/_(?=x[0-9a-fA-F]{4}_)/g,'_x005F_'));
+}
+function sheetXml(rows) {
+  const data = [];
+  const widths = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!Array.isArray(row) || row.length > 16384) throw new Error('Invalid workpaper row.');
+    const rowNo = i + 1;
+    const style = i === 0 ? ' s="1"' : '';
+    const cells = [];
+    for (let j = 0; j < row.length; j++) {
+      const value = row[j];
+      if (value == null) continue;
+      const ref = cellColumn(j) + rowNo;
+      const rendered = String(value);
+      if (rendered.length > 32767) throw new Error('A spreadsheet cell exceeds 32,767 characters.');
+      widths[j] = Math.max(widths[j] || 12, Math.min(72, rendered.length + 2));
+      if (typeof value === 'number') {
+        if (!Number.isFinite(value)) throw new Error('Workpaper requires a finite number.');
+        cells.push('<c r="' + ref + '"' + style + '><v>' + rendered + '</v></c>');
+      } else if (typeof value === 'boolean') {
+        cells.push('<c r="' + ref + '"' + style + ' t="b"><v>' + Number(value) + '</v></c>');
+      } else if (typeof value === 'string' || typeof value === 'bigint') {
+        cells.push('<c r="' + ref + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' + inline(rendered) + '</t></is></c>');
+      } else throw new Error('Unsupported workpaper cell type.');
+    }
+    data.push('<row r="' + rowNo + '">' + cells.join('') + '</row>');
+  }
+  return prolog + '<worksheet xmlns="' + NS + '">' +
+    '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>' +
+    (widths.length ? '<cols>' + widths.map((w,i) => '<col min="' + (i+1) + '" max="' + (i+1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>' : '') +
+    '<sheetData>' + data.join('') + '</sheetData></worksheet>';
+}
+const styles = prolog + '<styleSheet xmlns="' + NS + '">' +
+  '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
+  '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+  '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
+  '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
+  '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
+  '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
+
+export function workbook(sheets) {
+  if (!Array.isArray(sheets) || !sheets.length || sheets.length > 100) throw new Error('Workpaper requires 1–100 sheets.');
+  const names = new Set();
+  let cells = 0;
+  for (const sh of sheets) {
+    const {name, rows} = sh || {};
+    if (typeof name !== 'string' || !name.trim() || name.length > 31 || xmlClean(name) !== name ||
+        /[\[\]:*?\/\\\u0000-\u001f]/.test(name) || /^'|'$/.test(name) || name.toLowerCase() === 'history' ||
+        names.has(name.toLowerCase())) throw new Error('A worksheet has an invalid or duplicate name.');
+    names.add(name.toLowerCase());
+    if (!Array.isArray(rows) || rows.length > 1048576) throw new Error('Worksheet has too many or missing rows.');
+    for (const row of rows) {
+      if (!Array.isArray(row)) throw new Error('Invalid workpaper row.');
+      cells += row.length;
+      if (cells > 2000000) throw new Error('Workpaper exceeds cell limit.');
+    }
+  }
+  const overrides = sheets.map((_s,i) => '<Override PartName="/xl/worksheets/sheet' + (i+1) +
+    '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('');
+  const types = prolog + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + overrides + '</Types>';
+  const wb = prolog + '<workbook xmlns="' + NS + '" xmlns:r="' + REL + '"><bookViews><workbookView/></bookViews><sheets>' +
+    sheets.map(({name},i) => '<sheet name="' + inline(name) + '" sheetId="' + (i+1) + '" r:id="rId' + (i+1) + '"/>').join('') +
+    '</sheets></workbook>';
+  const workbookRels = prolog + '<Relationships xmlns="' + PKG + '">' + sheets.map((_s,i) =>
+    '<Relationship Id="rId' + (i+1) + '" Type="' + REL + '/worksheet" Target="worksheets/sheet' + (i+1) + '.xml"/>').join('') +
+    '<Relationship Id="rId' + (sheets.length+1) + '" Type="' + REL + '/styles" Target="styles.xml"/></Relationships>';
+  const rootRels = prolog + '<Relationships xmlns="' + PKG + '"><Relationship Id="rId1" Type="' + REL + '/officeDocument" Target="xl/workbook.xml"/></Relationships>';
+  return zip([['[Content_Types].xml',types],['_rels/.rels',rootRels],['xl/workbook.xml',wb],
+    ['xl/_rels/workbook.xml.rels',workbookRels],['xl/styles.xml',styles],
+    ...sheets.map(({rows},i) => ['xl/worksheets/sheet' + (i+1) + '.xml',sheetXml(rows)])]);
+}
