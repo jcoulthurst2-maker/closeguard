@@ -966,7 +966,7 @@
   const onReset=$('reset').onclick;
   $('reset').onclick=function(e){onReset.call(this,e);refresh()};
   id('review-import').disabled=true;
-  Promise.all([import('./controller-model.mjs'),import('./controller-exports.mjs?v=ac33ff6fbb340bac')]).then(([model,exports])=>{
+  Promise.all([import('./controller-model.mjs'),import('./controller-exports.mjs?v=ea898db70035700a')]).then(([model,exports])=>{
     api={...model,...exports};id('procedure').disabled=false;refresh();
   }).catch(()=>text('status','Controller tools could not initialize; original Studio remains available.'));
 })();

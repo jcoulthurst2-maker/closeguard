@@ -192,15 +192,15 @@ function sheetXml(rows, options = {}) {
         cells.push('<c r="' + ref + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' + inline(rendered) + '</t></is></c>');
       } else throw new Error('Unsupported workpaper cell type.');
     }
-    data.push('<row r="' + rowNo + '" ht="' + (header?29:banner?(rowNo===1?27:24):Math.min(240,Math.max(17,lines*15+4))) + '" customHeight="1">' + cells.join('') + '</row>');
+    data.push('<row r="' + rowNo + '" ht="' + (header?(options.headerHeight??29):banner?(rowNo===1?27:24):Math.min(240,Math.max(17,lines*15+4))) + '" customHeight="1">' + cells.join('') + '</row>');
   }
   const freezeCols=options.freezeCols??0;
   const anchor=cellColumn(freezeCols)+(heading+1);
   const pane=freezeCols?'bottomRight':'bottomLeft';
   return prolog + '<worksheet xmlns="' + NS + '">' +
-    (options.tabColor||options.printOverview?'<sheetPr>'+
+    (options.tabColor||options.fitPrintWidth?'<sheetPr>'+
       (options.tabColor?'<tabColor rgb="'+options.tabColor+'"/>':'')+
-      (options.printOverview?'<pageSetUpPr fitToPage="1"/>':'')+'</sheetPr>':'')+
+      (options.fitPrintWidth?'<pageSetUpPr fitToPage="1"/>':'')+'</sheetPr>':'')+
     '<sheetViews><sheetView workbookViewId="0" showGridLines="0"'+(options.active?' tabSelected="1"':'')+
     '><pane '+(freezeCols?'xSplit="'+freezeCols+'" ':'')+'ySplit="'+heading+'" topLeftCell="'+anchor+'" activePane="'+pane+'" state="frozen"/>'+
     '<selection pane="'+pane+'" activeCell="'+anchor+'" sqref="'+anchor+'"/></sheetView></sheetViews>' +
@@ -209,7 +209,7 @@ function sheetXml(rows, options = {}) {
     (options.filter && rows.length > heading ? '<autoFilter ref="A'+heading+':'+finalColumn+rows.length+'"/>' : '') +
     (banners.length?'<mergeCells count="'+banners.length+'">'+banners.map(ref=>'<mergeCell ref="'+ref+'"/>').join('')+'</mergeCells>':'')+
     '<pageMargins left="0.35" right="0.35" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>'+
-    (options.printOverview?'<pageSetup paperSize="1" orientation="landscape" fitToWidth="1" fitToHeight="0"/>'+
+    (options.fitPrintWidth?'<pageSetup paperSize="1" orientation="landscape" fitToWidth="1" fitToHeight="0"/>'+
       '<headerFooter><oddFooter>&amp;LStatement review only&amp;RPage &amp;P of &amp;N</oddFooter></headerFooter>':'')+
     '</worksheet>';
 }
@@ -255,8 +255,8 @@ export function workbook(sheets) {
   const controllerTabs=new Set(['Controller overview','Resolution tracker','Review cover','Exceptions','Required evidence holds','Review log']);
   const accountingTabs=new Set(['Rollforward','Activity','Running cash','Daily checks','Statement controls','Control comparison','YTD checks','Signed gross detail','Cash and continuity','Source manifest']);
   const presentation=(name,i)=>({
-    active:i===active,legend:i===overview,printOverview:i===overview,
-    ...(i===overview?{freezeCols:1,widths:[11,13,13,13,13,13,12,13,13,13,12,11,11,29]}:
+    active:i===active,legend:i===overview,fitPrintWidth:i===overview||name==='Review cover',
+    ...(i===overview?{headerHeight:52,freezeCols:1,widths:[11,13,13,13,13,13,12,13,13,13,12,11,11,29]}:
       name==='Resolution tracker'?{freezeCols:2,widths:[13,23,20,23,42,32,39,42,38,27,24,37,17,12,24,16]}:{}),
     banner:name==='Controller overview'||name==='Resolution tracker'||name==='Rollforward',
     tabColor:overview<0?null:controllerTabs.has(name)?'FF157457':accountingTabs.has(name)?'FF25649D':'FF697783'
