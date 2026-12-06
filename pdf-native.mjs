@@ -1,4 +1,12 @@
 const MAX_BATCH=5500000,MAX_FILES=12,WORK_TIMEOUT=22000;
+const financialVersion='cg-financial-disposition-v1';
+export function qualifyDisposition(d,status){
+ if(d?.version!==financialVersion||d.status!==status||!['pass','hold'].includes(status)||
+    !Array.isArray(d.issues)||d.issues.length>10||(status==='pass'?d.issues.length!==0:d.issues.length===0)||
+    !d.issues.every(x=>typeof x==='string'&&x.trim()&&x.length<=1000))
+   throw Error('No valid source financial disposition was received. Reload the supported original PDF.');
+ return Object.freeze({version:financialVersion,status,issues:Object.freeze([...d.issues])});
+}
 const abortError=()=>new DOMException('PDF processing canceled.','AbortError');
 /**
  * Browser-native parse of untrusted local bytes. The only fetch is the bundled,
@@ -30,7 +38,18 @@ export async function parseFiles(files,{demo=false,signal}={}){
     const abort=()=>finish(abortError());
     const timer=setTimeout(()=>finish(Error('PDF processing reached its time limit. Try a smaller batch.')),WORK_TIMEOUT);
     signal?.addEventListener('abort',abort,{once:true});
-    worker.onmessage=({data})=>{if(data?.kind==='cg-result-v1'){if(data.ok)finish(null,data.result);else finish(Error(data.error||'PDF worker returned no result.'))}};
+    worker.onmessage=({data})=>{
+      if(data?.kind!=='cg-result-v1')return;
+      try{
+        if(data.ok){
+          const r=data.result,d=qualifyDisposition(r?.financialDisposition,r?.financialDisposition?.status);
+          finish(null,{...r,financialDisposition:d});
+        }else{
+          const d=qualifyDisposition(data.financialDisposition,'hold');
+          finish(Object.assign(Error(d.issues.join('; ')),{financialDisposition:d}));
+        }
+      }catch(error){finish(error);}
+    };
     worker.onerror=()=>finish(Error('PDF worker could not run. Use a current browser and the verified hosted package.'));
     worker.onmessageerror=()=>finish(Error('PDF worker returned an unreadable result.'));
     if(signal?.aborted){abort();return}

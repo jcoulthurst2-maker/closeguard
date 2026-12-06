@@ -24,6 +24,80 @@ const prevMonth=(p)=>{const [y,m]=p.split('-').map(Number);return m===1?(y-1)+'-
 const onMoney=(x)=>x==null?'not supplied':money(x)+' USD';
 function namedValues(o){return Object.fromEntries(Object.entries(o??{}).map(([k,v])=>[k,money(cents(v))]))}
 
+// Accept only the separately qualified in-memory PDF sidecar. The Controller
+// never recovers these observations from a packet, a backup, or a note.
+export function buildSupplementalEvidence(coverage, selectedPeriods) {
+ const rows=[];
+ for(const doc of coverage?.documents??[]) {
+  if(selectedPeriods&&!selectedPeriods.has(doc.period))continue;
+  for(const page of doc.pages)for(const row of page.rows)for(const check of row.checks??[]) {
+   for(const [i,observed] of check.observedExact.entries()) {
+    const span=check.spans[i], unit=check.units[i];
+    rows.push({period:doc.period, inputIndex:doc.inputIndex, page:page.page, row:row.row,
+     documentSha256:doc.documentSha256, rowSha256:row.rowSha256, scope:check.scope,
+     subject:check.subjects?.[i]??null, mode:check.mode??null,
+     observed, expected:check.expectedExact[i], unit,
+     disposition:check.disposition??'matched', start:span.start, end:span.end,
+     excerpt:row.sourceText.slice(span.start,span.end)});
+   }
+  }
+ }
+ return rows;
+}
+
+const observationLabels={opening:'Beginning Account Value',closing:'Ending Account Value',
+ additions:'Additions',subtractions:'Subtractions',deposit:'Deposits',withdrawal:'Withdrawals',exchange:'Exchanges In',
+ noncashIn:'Securities Transferred In',noncashOut:'Transfers Between Fidelity Accounts',
+ summaryFees:'Transaction Costs, Fees & Charges',investment:'Change in Investment Value',dividend:'Dividends',interest:'Interest'};
+export function buildFinancialObservationRows(record,selectedPeriods){
+ const rows=[];
+ for(const doc of record?.documents??[]){
+   if(selectedPeriods&&!selectedPeriods.has(doc.period))continue;
+   for(const family of ['primary','supplemental'])for(const [key,columns] of Object.entries(doc[family]??{}))
+     for(const [column,o] of Object.entries(columns)){
+       rows.push({period:doc.period,inputIndex:doc.inputIndex,documentSha256:doc.documentSha256,
+        family,key,field:family==='primary'?observationLabels[key]??key:key,column,state:o.state,sourceValue:o.sourceValue,
+        established:o.established,locations:o.locations});
+     }
+ }
+ return rows;
+}
+
+export function exactControlDisplay(value,unit) {
+ if(value===null)return ['Not established', ''];
+ const base=/^(.*) × 10\^(\d)$/u.exec(unit);
+ if(!base||!/^[-+]?\d+$/.test(value))return [value,unit];
+ const precision=Number(base[2]), sign=value.startsWith('-')?'-':value.startsWith('+')?'+':'';
+ if(!precision)return [value,base[1]];
+ const raw=value.replace(/^[-+]/,'').padStart(precision+1,'0'), fraction=raw.slice(-precision);
+ const trimmed=fraction.replace(/0+$/,'').padEnd(base[1]==='USD'?2:0,'0');
+ return [sign+raw.slice(0,-precision)+(trimmed?'.'+trimmed:''),base[1]];
+}
+/**
+ * One loaded-dataset validation disposition. The direct-PDF disposition is
+ * bound by the intake sidecar, not by any property of imported JSON.
+ * Arithmetic match and accounting authority remain independent.
+ */
+export function buildFinancialValidation({sourceMode=null,sourceDisposition=null,studioPass=null,controllerPass=null}={}){
+ const sourceStatus=sourceDisposition?.version==='cg-financial-disposition-v1' &&
+    ['pass','hold'].includes(sourceDisposition.status)?sourceDisposition.status:'not-qualified';
+ const arithmeticTied=studioPass===true&&controllerPass===true;
+ const status=sourceStatus==='hold'||studioPass===false||controllerPass===false?'hold':
+   !arithmeticTied?'unavailable':sourceStatus==='pass'?'pass':'unverified-source';
+ const basis=sourceStatus==='not-qualified'?'structured-data':
+   sourceMode==='synthetic-pdf'?'synthetic-pdf':'fidelity-pdf';
+ const messages={
+   hold:'At least one financial or source control did not match.',
+   unavailable:'Financial validation is not available for this dataset.',
+   'unverified-source':'Arithmetic matches the supplied figures; the original source PDF was not qualified.',
+   pass:basis==='synthetic-pdf'?'Synthetic example only. The example PDF controls match.':'Supported financial and source controls match the loaded PDFs.'
+ };
+ const issues=status==='hold'?[...(sourceDisposition?.issues??[]),
+   ...(studioPass===false?['The Studio arithmetic checks did not pass.']:[]),
+   ...(controllerPass===false?['The Controller financial checks did not pass.']:[])]:[];
+ return Object.freeze({version:'cg-financial-disposition-v1',status,basis,sourceStatus,arithmeticTied,
+   summary:messages[status],issues:Object.freeze(issues)});
+}
 export function buildCloseModel(packet,effectiveEvents=packet?.events,canValidate=true, sourceMode=null){
  const statements=Array.isArray(packet?.controls)?packet.controls:[];
  const original=Array.isArray(packet?.events)?packet.events:[];
@@ -34,7 +108,7 @@ export function buildCloseModel(packet,effectiveEvents=packet?.events,canValidat
  // sourceMode is a runtime admission supplied by the PDF wrapper, never read
  // from input. JSON dates, locators, source names and hashes are as supplied.
  const direct=sourceMode==='fidelity-pdf'||sourceMode==='synthetic-pdf';
- const sourceKind=sourceMode==='fidelity-pdf'?'Direct Fidelity PDF checks passed':sourceMode==='synthetic-pdf'?'Direct synthetic PDF checks passed':'Structured data only (loaded or imported JSON); figures and locators are as supplied and not independently PDF-verified';
+ const sourceKind=sourceMode==='fidelity-pdf'?'Source loaded from Fidelity PDFs':sourceMode==='synthetic-pdf'?'Source loaded from a synthetic example PDF; no custodian records verified':'Structured data only (loaded or imported JSON); figures and locators are as supplied and not independently PDF-verified';
  const evidence=(e,source='Activity detail')=>rowEvidence(e,direct?source:source+' (as supplied; not PDF-verified)');
  const listed=(e,source)=>hasLocator(e)?[evidence(e,source)]:[];
  let prior=null;

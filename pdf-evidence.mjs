@@ -8,14 +8,25 @@ const MAX_PAGES=100,MAX_TEXT=2000000,MAX_RUNS=10000;
 const sha=async data=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),n=>n.toString(16).padStart(2,'0')).join('');
 const fail=msg=>{throw Error(msg)};
 const clean=s=>s.replace(/[\u00a0\u2000-\u200a\u202f]/g,' ').replace(/[\u0000-\u001f\u007f]/g,'');
-export function layoutText(items){
+export function layoutText(items,{view,pageNumber}={}){
   if(items.length>MAX_RUNS)fail('Text layout exceeds source item limit.');
+  const nonempty=items.flatMap((entry,index)=>entry.str?.trim()?[{entry,index}]:[]);
+  // The bounded issuer layout contains a single paired right-margin tracking
+  // mark. Exclude only that exact pair, not arbitrary sideways data. Refuse
+  // other rotated / RTL decoded text rather than silently dropping it.
+  const unsupported=nonempty.filter(({entry:i})=>{const [a,b,c,d]=i.transform??[];return Math.abs(b)>0.1||Math.abs(c)>0.1||a<=0||d<=0||i.dir==='rtl';});
+  const close=(a,b,t=0.1)=>Math.abs(a-b)<=t;
+  const margin=({entry:i},offset)=>{const [a,b,c,d,x,y]=i.transform??[];return Array.isArray(view)&&i.dir==='ltr'&&close(a,0)&&close(d,0)&&close(b,7)&&close(c,-7)&&close(view[2]-x,12,0.25)&&close(y-view[1],offset,0.25);};
+  const tracking=unsupported.find(u=>/^MR_CE _[A-Z]{13}_[A-Z]{5} \d{8}$/.test(clean(u.entry.str).trim())&&margin(u,72.25));
+  const mark=unsupported.find(u=>clean(u.entry.str).trim()==='S'&&margin(u,252.25));
+  if(unsupported.length!==0&&!(unsupported.length===2&&tracking&&mark))
+    fail('Page '+(pageNumber??'?')+', decoded text item '+(unsupported.find(u=>u!==tracking&&u!==mark)?.index+1||unsupported[0].index+1)+': Unsupported text orientation. Use a complete supported text statement or reconcile manually.');
   const spans=items.map((i,index)=>{
    if(!i.str?.trim())return null;
    if(!i.transform?.every(Number.isFinite)||!Number.isFinite(i.width)||i.width<0||i.str.length>2000)fail('Unsupported source line dimensions.');
    const [a,b,c,d,x,y]=i.transform;
    // Sideways document tracking / decorative labels are not activity or source controls.
-   if(Math.abs(b)>0.1||Math.abs(c)>0.1||a<=0||d<=0||i.dir==='rtl')return null;
+   if(index===tracking?.index||index===mark?.index)return null;
    return {x,y,w:i.width,h:d,text:clean(i.str),index};
   }).filter(Boolean).sort((a,b)=>b.y-a.y||a.x-b.x||a.index-b.index);
   const rows=[];
@@ -73,15 +84,20 @@ export async function extractPdf(raw){
        try {
          while(true){
            const {value,done}=await stream.read(); if(done)break;
-           if(items.length+value.items.length>MAX_RUNS)fail('Text layout exceeds source item limit.');
+           if(items.length+value.items.length>MAX_RUNS)fail('Page '+index+': Text layout exceeds source item limit. Use a less densely formatted complete statement or reconcile manually.');
            for(const item of value.items){
              aggregate+=item.str?.length??0;
-             if(aggregate>=MAX_TEXT)fail('Extracted text exceeds limit.');
+             if(aggregate>=MAX_TEXT)fail('Page '+index+': Extracted text exceeds limit. Use a less densely formatted complete statement or reconcile manually.');
              items.push(item);
            }
          }
-       } finally {await stream.cancel().catch(()=>{})}
-       const lines=await Promise.all(layoutText(items).map(async(text,row)=>{
+      } finally {
+        // No read is pending here. Cancelling an already closing PDF.js
+        // stream can race its terminal message; early failures are handled
+        // by destroying the owning document instead.
+        stream.releaseLock();
+      }
+       const lines=await Promise.all(layoutText(items,{view:page.view,pageNumber:index}).map(async(text,row)=>{
          if(text.length>2000)fail('Unsupported source line dimensions.');
          return {row:row+1,text,hash:await sha(encoder.encode(text))};
        }));

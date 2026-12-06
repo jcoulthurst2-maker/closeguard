@@ -29,6 +29,27 @@ export function csv(rows) {
   return rows.map(row => row.map(csvCell).join(',')).join('\r\n') + (rows.length ? '\r\n' : '');
 }
 
+// Only trusted numeric schedule cells bypass ordinary text/formula handling.
+export function statementScheduleCsv(rows, basis) {
+  const headings=['period','opening','closing','variance','cash','fund','market','count',
+    'deposit','withdrawal','exchange','dividend','interest','fee','internal_trade',
+    'noncash_transfer','equity_sale','source_scope'];
+  const scope=basis==='synthetic-pdf'?'Synthetic example only; no real statement verified':
+    basis==='fidelity-pdf'?'Statement-only controls; no independent GL verification or approval':null;
+  if(!scope||!Array.isArray(rows)||!rows.length)throw new Error('No qualified schedule to export.');
+  const decimal=value=>{
+    const s=String(value);
+    if(!/^-?\d{1,30}(?:\.\d{1,12})?$/.test(s))throw new Error('Invalid schedule amount.');
+    return '"'+s+'"'; // keep the exact decimal, including negative signs
+  };
+  const lines=rows.map(row=>{
+    if(typeof row?.period!=='string'||!/^\d{4}-(?:0[1-9]|1[0-2])$/.test(row.period)||
+       !Number.isSafeInteger(row.count)||row.count<0)throw new Error('Invalid schedule period or count.');
+    return [csvCell(row.period),...headings.slice(1,-1).map(key=>decimal(Object.hasOwn(row.tot??{},key)?row.tot[key]:row[key])),csvCell(scope)].join(',');
+  });
+  return [headings.map(csvCell).join(','),...lines].join('\r\n')+'\r\n';
+}
+
 export function documentHtml(title, sections) {
   if (!Array.isArray(sections)) throw new Error('Document requires sections.');
   const safeTitle = htmlEscape(title);
@@ -173,4 +194,32 @@ export function workbook(sheets) {
   return zip([['[Content_Types].xml',types],['_rels/.rels',rootRels],['xl/workbook.xml',wb],
     ['xl/_rels/workbook.xml.rels',workbookRels],['xl/styles.xml',styles],
     ...sheets.map(({rows},i) => ['xl/worksheets/sheet' + (i+1) + '.xml',sheetXml(rows)])]);
+}
+
+// Review backup replays only original/history. Computed evidence still belongs
+// in the download, but cannot consume the space needed to reopen the source.
+export function reviewBackupJson(packet, maxReplayBytes=5_000_000) {
+  const size = text => enc.encode(text).length;
+  let text=JSON.stringify(packet,null,2);
+  if(size(text)<=maxReplayBytes)return {text,replayable:true};
+  text=JSON.stringify(packet);
+  if(size(text)<=maxReplayBytes)return {text,replayable:true};
+  const coverage=packet.computed?.pdfSourceCoverage;
+  if(!coverage)return {text,replayable:false};
+  const compact = pdfSourceCoverage => JSON.stringify({...packet,computed:{...packet.computed,pdfSourceCoverage}});
+  const summary={version:coverage.version,pass:coverage.pass,omittedForReplayLimit:true,
+    scope:'Archived PDF evidence only. Re-import never qualifies source evidence.'};
+  const checksOnly={...summary,retained:'Supplemental check results only; all typed financial fields remain in the workpaper when eligible.',
+    documents:coverage.documents.map(d=>({period:d.period,documentSha256:d.documentSha256,inputIndex:d.inputIndex,counts:d.counts,
+      pages:d.pages.filter(p=>p.rows.some(r=>r.checks?.length)).map(p=>({page:p.page,
+        rows:p.rows.filter(r=>r.checks?.length).map(r=>({row:r.row,rowSha256:r.rowSha256,sourceText:r.sourceText,checks:r.checks}))}))}))};
+  let slim=compact(checksOnly);
+  if(size(slim)<=maxReplayBytes)return {text:slim,replayable:true};
+  slim=compact({...summary,retained:'Summary only; exact supplemental evidence remains in the review memo and in the workpaper when eligible.'});
+  if(size(slim)<=maxReplayBytes)return {text:slim,replayable:true};
+  const withoutSidecar=compact(null);
+  if(size(withoutSidecar)<=maxReplayBytes)return {text:withoutSidecar,replayable:true,sidecarOmitted:true};
+  // Preserve the complete archive when even the conventional backup would
+  // exceed the parser's replay budget; never truncate source or history.
+  return {text,replayable:false};
 }
