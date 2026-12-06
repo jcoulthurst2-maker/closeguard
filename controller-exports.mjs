@@ -152,27 +152,36 @@ function sheetXml(rows, options = {}) {
     if(sum!==cached||absolute>100000000000000n)return '';
     return '<f>'+xml('ROUND('+expression+',2)')+'</f>';
   }
-  const unitFor = j => options.money?.includes(j) || /(?:USD|Variance)$/i.test(String(headed[j])) && !/Unit|Basis/i.test(String(headed[j])) ? 2 :
-    options.precise?.includes(j) || /^(?:Quantity|Unit price)$/i.test(String(headed[j])) ? 3 : 0;
+  const unitFor = j => {
+    const label=String(headed[j]).trim();
+    if(options.precise?.includes(j)||/^(?:Quantity|Unit price)(?: +(?:\(USD\)|USD))?$/i.test(label)) return 3;
+    if(options.money?.includes(j)||/\bUSD\b|^Variance$/i.test(label)&&!/\b(?:Unit|Basis|Count)\b/i.test(label)) return 2;
+    return 0;
+  };
   const finalColumn = cellColumn(Math.max(0, headed.length - 1));
   const data = [];
   const widths = [];
+  const banners = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (!Array.isArray(row) || row.length > 16384) throw new Error('Invalid workpaper row.');
     const rowNo = i + 1;
     const header = rowNo === heading;
+    const banner = options.banner && rowNo < heading && finalColumn!=='A' &&
+      typeof row[0]==='string' && row.slice(1).every(v=>v==null);
+    if(banner)banners.push('A'+rowNo+':'+finalColumn+rowNo);
     let lines = 1;
     const cells = [];
     for (let j = 0; j < row.length; j++) {
       const value = row[j];
       if (value == null) continue;
       const ref = cellColumn(j) + rowNo;
-      const rendered = String(value);
+      const rendered = String(value)+(options.legend&&rowNo===2&&j===0?
+        ' Tab guide: green = Controller review; blue = accounting schedules; gray = supporting evidence.':'');
       if (rendered.length > 32767) throw new Error('A spreadsheet cell exceeds 32,767 characters.');
       widths[j] = (options.widths ?? [])[j] ?? Math.max(widths[j] || 12, Math.min(68, rendered.length + 3));
-      if (!header && typeof value === 'string') lines = Math.max(lines, rendered.split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(l.length / Math.max(6,widths[j]-4))),0));
-      const styleNo = header ? 1 : typeof value === 'number' ? unitFor(j) : options.cover&&j===0 ? 5 : 4;
+      if (!header && !banner && typeof value === 'string') lines = Math.max(lines, rendered.split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(l.length / Math.max(6,widths[j]-4))),0));
+      const styleNo = header||banner&&rowNo===1 ? 1 : banner ? 5 : typeof value === 'number' ? unitFor(j) : options.cover&&j===0 ? 5 : 4;
       const style = ' s="' + styleNo + '"';
       if (typeof value === 'number') {
         if (!Number.isFinite(value)) throw new Error('Workpaper requires a finite number.');
@@ -183,13 +192,15 @@ function sheetXml(rows, options = {}) {
         cells.push('<c r="' + ref + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' + inline(rendered) + '</t></is></c>');
       } else throw new Error('Unsupported workpaper cell type.');
     }
-    data.push('<row r="' + rowNo + '" ht="' + (header?29:Math.min(240,Math.max(17,lines*15+4))) + '" customHeight="1">' + cells.join('') + '</row>');
+    data.push('<row r="' + rowNo + '" ht="' + (header?29:banner?(rowNo===1?27:24):Math.min(240,Math.max(17,lines*15+4))) + '" customHeight="1">' + cells.join('') + '</row>');
   }
   return prolog + '<worksheet xmlns="' + NS + '">' +
-    '<sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="' + heading + '" topLeftCell="A' + (heading+1) + '" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A' + (heading+1) + '" sqref="A' + (heading+1) + '"/></sheetView></sheetViews>' +
+    (options.tabColor?'<sheetPr><tabColor rgb="'+options.tabColor+'"/></sheetPr>':'')+
+    '<sheetViews><sheetView workbookViewId="0" showGridLines="0"'+(options.active?' tabSelected="1"':'')+'><pane ySplit="' + heading + '" topLeftCell="A' + (heading+1) + '" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A' + (heading+1) + '" sqref="A' + (heading+1) + '"/></sheetView></sheetViews>' +
     (widths.length ? '<cols>' + widths.map((w,i) => '<col min="' + (i+1) + '" max="' + (i+1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>' : '') +
     '<sheetData>' + data.join('') + '</sheetData>' +
     (options.filter && rows.length > heading ? '<autoFilter ref="A'+heading+':'+finalColumn+rows.length+'"/>' : '') +
+    (banners.length?'<mergeCells count="'+banners.length+'">'+banners.map(ref=>'<mergeCell ref="'+ref+'"/>').join('')+'</mergeCells>':'')+
     '<pageMargins left="0.35" right="0.35" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>';
 }
 const styles = prolog + '<styleSheet xmlns="' + NS + '">' +
@@ -229,7 +240,16 @@ export function workbook(sheets) {
   const overrides = sheets.map((_s,i) => '<Override PartName="/xl/worksheets/sheet' + (i+1) +
     '.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>').join('');
   const types = prolog + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + overrides + '</Types>';
-  const wb = prolog + '<workbook xmlns="' + NS + '" xmlns:r="' + REL + '"><bookViews><workbookView/></bookViews><sheets>' +
+  const overview=sheets.findIndex(s=>s.name==='Controller overview');
+  const active=Math.max(0,overview);
+  const controllerTabs=new Set(['Controller overview','Resolution tracker','Review cover','Exceptions','Required evidence holds','Review log']);
+  const accountingTabs=new Set(['Rollforward','Activity','Running cash','Daily checks','Statement controls','Control comparison','YTD checks','Signed gross detail','Cash and continuity','Source manifest']);
+  const presentation=(name,i)=>({
+    active:i===active,legend:i===overview,
+    banner:name==='Controller overview'||name==='Resolution tracker'||name==='Rollforward',
+    tabColor:overview<0?null:controllerTabs.has(name)?'FF157457':accountingTabs.has(name)?'FF25649D':'FF697783'
+  });
+  const wb = prolog + '<workbook xmlns="' + NS + '" xmlns:r="' + REL + '"><bookViews><workbookView activeTab="'+active+'" firstSheet="0"/></bookViews><sheets>' +
     sheets.map(({name},i) => '<sheet name="' + inline(name) + '" sheetId="' + (i+1) + '" r:id="rId' + (i+1) + '"/>').join('') +
     '</sheets><calcPr calcMode="auto" fullCalcOnLoad="1"/></workbook>';
   const workbookRels = prolog + '<Relationships xmlns="' + PKG + '">' + sheets.map((_s,i) =>
@@ -238,7 +258,7 @@ export function workbook(sheets) {
   const rootRels = prolog + '<Relationships xmlns="' + PKG + '"><Relationship Id="rId1" Type="' + REL + '/officeDocument" Target="xl/workbook.xml"/></Relationships>';
   return zip([['[Content_Types].xml',types],['_rels/.rels',rootRels],['xl/workbook.xml',wb],
     ['xl/_rels/workbook.xml.rels',workbookRels],['xl/styles.xml',styles],
-    ...sheets.map(({rows,options},i) => ['xl/worksheets/sheet' + (i+1) + '.xml',sheetXml(rows,options)])]);
+    ...sheets.map(({name,rows,options},i) => ['xl/worksheets/sheet' + (i+1) + '.xml',sheetXml(rows,{...options,...presentation(name,i)})])]);
 }
 
 // Review backup replays only original/history. Computed evidence still belongs

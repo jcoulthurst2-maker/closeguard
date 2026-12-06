@@ -13,7 +13,7 @@ if(toolbar){
  button.addEventListener('click',async()=>{
   const snapshot=model();if(!snapshot||busy)return;const before=JSON.stringify(snapshot);busy=true;update();status.hidden=false;status.textContent='Preparing the native Controller PDF…';
   try{
-   const {controllerMemoPdf}=await import('./controller-memo-pdf.mjs');
+   const {controllerMemoPdf}=await import('./controller-memo-pdf.mjs?v=ab8c3bb49eddd06b');
    const bytes=await controllerMemoPdf(snapshot);
    if(JSON.stringify(model())!==before)throw Error('The statement or review changed. Reopen Deliver and retry.');
    if(!(bytes instanceof Uint8Array)||String.fromCharCode(...bytes.slice(0,5))!=='%PDF-')throw Error('A native PDF could not be generated.');

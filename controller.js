@@ -433,7 +433,7 @@
         ['Independent GL status','Not substantiated by this statement workbook. Optional practice cash comparison is a separate exhibit.'],
         ['Preparation basis','Source values and activity category totals are a fixed-point snapshot. Safe formulas recalculate selected schedule arithmetic; spreadsheet edits do not rerun the source, classification, evidence or approval controls.'],
         ['Formula boundaries','Formula results carry original validated values for readers without recalculation. Missing or excessive-precision operands retain source text or blanks; no user-entered text becomes a formula.'],
-        ['Prepared by',null],['Reviewed by',null],['Approval reference',null],
+        ['Prepared by',document.getElementById('cg-prepared-by')?.value.trim()||null],['Reviewed by',null],['Reviewer date',null],['Approval reference',null],
         ['Numeric precision','USD amounts are sortable numbers where Excel can preserve the cents; values beyond its 15-digit precision remain exact text. Source excerpts are literal text.'],
         ['Approval authority','Review only. No authorization to post, change accounting policy, or approve this close.']
       ]},
@@ -686,34 +686,113 @@
       ]}
     ];
   }
+  // Presentation bridge only: preserve trusted engine outputs and current
+  // review state. Nothing selected here clears evidence, GL, or sign-off.
   function closeguardControllerPdfModel(){
     if(!state||!['fidelity-pdf','synthetic-pdf'].includes(directPdfQualification.get(original)))return null;
     const f=financial(), sections=controllerBriefSections(), periods=state.periods;
+    if(!periods.length)return null;
     const freeze=value=>{
       if(value&&typeof value==='object'){for(const v of Object.values(value))freeze(v);Object.freeze(value);}
       return value;
     };
-    const types=['control failure','statement-control','validation-not-cleared','incomplete-activity','continuity','settlement-date','signed-adjustment','security-treatment','large-account-transfer','large-cash-movement','opening-evidence'];
-    const queue=[...excMap.values()], highlights=types.map(kind=>queue.find(e=>!e.semantic&&e.kind===kind)).filter(Boolean).slice(0,4);
-    const periodSummary=periods[0].period+' to '+periods.at(-1).period;
+    const trustedIdentity=typeof getTrustedPdfIdentity==='function'?getTrustedPdfIdentity(original):null;
+    const coverage=sourceCoverage(), raw=original?.events??[];
+    const shownFrom=periods[0].period, shownTo=periods.at(-1).period;
+    const queue=[...excMap.values()], chosen=[], reportedKinds=new Set();
+    const byEvent=new Map(raw.map(e=>[e.id,e]));
+    const loc=(e)=>{
+      const a=e?.evidence??[];
+      const items=a.filter(v=>Number.isSafeInteger(v.page)).map(v=>'p. '+v.page+(Number.isSafeInteger(v.row)?', row '+v.row:''));
+      return [...new Set(items)].slice(0,3).join(' / ')||'Exact locator not supplied; inspect source workpaper.';
+    };
+    const txLoc=e=>e?.page!=null?'p. '+e.page+(e.sourceRow!=null?', row '+e.sourceRow:''):'';
+    const amount=x=>{
+      if(typeof x!=='string'||!/^[-+]?\d+\.\d{2}$/.test(x))return 'not established';
+      const negative=x.startsWith('-'), s='$'+x.replace(/^[-+]/,'').replace(/\B(?=(\d{3})+\.)/g,',');
+      return negative?'('+s+')':s;
+    };
+    const cents=x=>typeof x==='string'&&/^-?\d{1,24}\.\d{2}$/.test(x)?BigInt(x.replace('.','')):null;
+    const money=n=>n==null?null:(n<0n?'-':'')+(n<0n?-n:n).toString().padStart(3,'0').replace(/(\d{2})$/,'.$1');
+    const sum=xs=>{const parts=xs.map(cents);return parts.length&&parts.every(x=>x!=null)?parts.reduce((a,b)=>a+b,0n):null;};
+    const addIssue=(e,title)=>{if(!e||reportedKinds.has(e.id))return;reportedKinds.add(e.id);
+      chosen.push({title,sourceFact:e.fact??'',inference:e.inference??'',treatment:e.proposedTreatment??'',
+        evidenceNeeded:e.question??'',nextAction:e.nextStep??'',source:loc(e),
+        priority:e.blocking||e.semantic?'Required hold':'Controller follow-up'});
+    };
+    const select=(kind,category)=>queue.find(e=>e.kind===kind&&(!category||byEvent.get(e.eventId)?.category===category));
+    addIssue(select('security-treatment','equity_sale')??select('security-treatment'),'Securities valuation and disposition');
+    addIssue(select('signed-adjustment','deposit'),'Signed deposit adjustment');
+    addIssue(select('signed-adjustment','withdrawal'),'Signed withdrawal adjustment');
+    const sweeps=raw.filter(e=>e.category==='internal_trade');
+    if(sweeps.length){
+      const buys=sweeps.filter(e=>(cents(e.amount)??0n)<0n), sells=sweeps.filter(e=>(cents(e.amount)??0n)>0n);
+      const inSum=sum(buys.map(e=>e.amount)),outSum=sum(sells.map(e=>e.amount));
+      chosen.push({title:'Internal money-market sweeps',priority:'Statement treatment',
+        sourceFact:sweeps.length+' source sweep row(s)'+(inSum!=null?'; purchases '+amount(money(inSum)):'')+(outSum!=null?'; redemptions '+amount(money(outSum)):'')+'.',
+        treatment:'Show signed funding flows apart from internal cash-to-fund movements. Reconcile cash and fund holdings separately.',
+        evidenceNeeded:'Confirm any unexplained sweep or unsettled obligation against the custody detail.',
+        source:[txLoc(sweeps[0]),txLoc(sweeps.at(-1))].filter(Boolean).filter((x,i,a)=>a.indexOf(x)===i).join(' / ')});
+    }
+    const inferred=select('settlement-date'), fees=raw.filter(e=>e.category==='fee');
+    if(inferred){
+      addIssue(inferred,fees.length?'Fees and incomplete source date':'Incomplete source date');
+      const row=chosen.at(-1);if(fees.length){
+        row.sourceFact=fees.length+' fee row(s) total '+amount(money(sum(fees.map(e=>e.amount))))+'. '+row.sourceFact;
+        row.treatment='Retain signed fees as reported. '+row.treatment;
+      }
+    }else if(fees.length){
+      chosen.push({title:'Reported fees',priority:'Statement treatment',sourceFact:fees.length+' signed fee row(s) total '+amount(money(sum(fees.map(e=>e.amount))))+'.',
+        treatment:'Retain signed fees; fee summaries can differ in scope. No unsupported GL mapping is implied.',
+        evidenceNeeded:'Obtain custody fee support where fee scope remains open.',source:txLoc(fees[0])});
+    }
+    addIssue(select('opening-evidence')??select('account-identity'),'Opening balance and account scope');
+    const preferred=['control failure','statement-control','validation-not-cleared','incomplete-activity','continuity','large-account-transfer','large-cash-movement','classification-evidence','semantic-hold'];
+    for(const kind of preferred){if(chosen.length>=6)break;const e=queue.find(x=>x.kind===kind&&!reportedKinds.has(x.id));if(e)addIssue(e,[e.period,titleCase(e.kind)].filter(Boolean).join(' / '));}
+    const comparisons=periods.slice(1).map((p,i)=>[p,periods[i]]);
+    const ordinal=s=>/^\d{4}-\d{2}$/.test(s??'')?+s.slice(0,4)*12+ +s.slice(5):null;
+    const isZero=s=>cents(s)===0n;
+    const tiesCount=periods.filter(p=>isZero(p.report.variance)).length;
+    const adjacent=comparisons.filter(([p,q])=>ordinal(p.period)===ordinal(q.period)+1&&
+      [['opening','closing'],['cashOpen','cashClose'],['fundOpen','fundClose']].every(([a,b])=>p.report[a]!=null&&p.report[a]===q.report[b])).length;
+    const count=(key)=>raw.filter(e=>e.category===key).length;
+    const core=periods.flatMap(p=>p.core),daily=periods.flatMap(p=>p.daily);
+    const holding=periods.filter(p=>isZero(p.report.cashVariance)&&isZero(p.report.fundVariance)).length;
+    const investment=periods.filter(p=>isZero(p.report.investmentVariance)).length;
+    const ytd=periods.flatMap(p=>p.source.ytdComparisons??[]), ytdMatches=ytd.filter(x=>isZero(x.variance)).length;
+    const net=sum(periods.map(p=>p.report.netExternal)), inv=sum(periods.map(p=>p.report.calculatedInvestment));
+    const first=cents(periods[0].report.opening), last=cents(periods.at(-1).report.closing);
+    const allAdjacent=adjacent===comparisons.length;
+    const narrative=[tiesCount+' of '+periods.length+' monthly closing comparisons show zero reported variance.'+
+      (allAdjacent&&first!=null&&last!=null?' Reported account value moved from '+amount(money(first))+' to '+amount(money(last))+'.':''),
+      allAdjacent&&f.status==='pass'&&net!=null&&inv!=null?'Signed net account-boundary funding is '+amount(money(net))+', with '+amount(money(inv))+' of calculated investment movement. Internal sweep movements are excluded from account-boundary funding.':
+      'Read the reported controls and period continuity separately. No unsupported amount has been substituted for a missing or unclear source.'];
+    const pages=coverage?.documents?.reduce((n,d)=>n+(Array.isArray(d.pages)?d.pages.length:d.counts?.pages??0),0);
+    const preparedBy=document.querySelector('#cg-prepared-by')?.value?.trim().slice(0,90)||null;
     return freeze({
-      sourceFingerprint:(typeof getTrustedPdfIdentity==='function'?getTrustedPdfIdentity(original)?.documents??[]:[]).map(d=>d.documentSha256).join(':'),
+      sourceFingerprint:(trustedIdentity?.documents??[]).map(d=>d.documentSha256).join(':'),
       title:'Brokerage close | Controller review memorandum',
       subtitle:'Statement reconciliation and exception disposition',
-      draft:!finalAllowed(),scope:state.sourceKind+'. USD. Loaded period range: '+periodSummary+(replacementNotice()?'. '+replacementNotice():''),
-      decision:sections[0].lines[0],
-      periods:periods.map(p=>Object.fromEntries([['period',p.period],...['opening','deposits','withdrawals','income','transfers','fees','market','closing','calculated','variance'].map(k=>[k,p.report[k]??null])])),
-      drivers:periods.map(p=>p.period+' — reported income '+fmt(p.report.income)+' USD; signed fees '+fmt(p.report.fees)+' USD; position-value movement '+fmt(p.report.market)+' USD.'),
-      issues:highlights.map((e,i)=>{
-        const loc=(e.evidence??[]).find(v=>v.page!=null);
-        return {title:[e.period||'Cross-period',titleCase(e.kind)].join(' · '),sourceFact:e.fact??'',treatment:e.proposedTreatment??'',
-          evidenceNeeded:e.question??e.nextStep??'',source:loc?'Statement p. '+loc.page+(loc.row!=null?', row '+loc.row:''):'Review full memo for sources.',priority:i+1};
-      }),
-      validation:[{label:'Statement controls',status:f.status==='pass'?'Tied to supplied statements':'Not cleared'},
-        {label:'Required evidence',status:!evidenceReady?'Unavailable':holds.length?'Open':'No required holds in loaded set',detail:String(holds.length)+' open hold(s)'},
-        {label:'Independent GL and Controller approval',status:'Not established'}],
+      preparedBy, revision:'0.8.1', workpaperId:'CG-'+shownFrom+(shownTo===shownFrom?'':'_'+shownTo),
+      draft:!finalAllowed(),scope:state.sourceKind+'. Currency USD. Loaded periods '+shownFrom+' to '+shownTo+(replacementNotice()?'. '+replacementNotice():'.'),
+      decision:sections[0].lines[0],executiveNarrative:narrative,
+      periods:periods.map(p=>Object.fromEntries([['period',p.period],['securitiesIn',p.report.gross?.noncashIn??null],['securitiesOut',p.report.gross?.noncashOut??null],
+          ...['opening','deposits','withdrawals','income','dividends','interest','exchanges','transfers','fees','market','closing','calculated','variance'].map(k=>[k,p.report[k]??null])])),
+      drivers:periods.map(p=>{const r=p.report;return p.period+' | Net funding '+amount(r.netExternal)+
+        ' (deposits '+amount(r.deposits)+', withdrawals '+amount(r.withdrawals)+', other-account exchanges '+amount(r.exchanges)+
+        ', securities net '+amount(r.noncashTransfers)+'); income '+amount(r.income)+', fees '+amount(r.fees)+', position movement '+amount(r.market)+'.';}),
+      issues:chosen,issueCount:Math.max(queue.length,chosen.length),
+      validation:[
+        {label:'Source set and decoded page coverage',status:coverage?.pass?'Loaded source coverage checked':'Coverage not established',detail:periods.length+' statement period(s)'+(pages!=null?'; '+pages+' decoded source page(s) bound to the intake manifest.':'.')},
+        {label:'Roll-forward and continuity',status:f.status==='pass'?'Tied to supplied statements':'Not cleared',detail:tiesCount+'/'+periods.length+' zero-variance monthly closing comparisons; '+adjacent+'/'+comparisons.length+' adjacent account/cash/fund balances match.'},
+        {label:'Economic activity',status:raw.length+' source rows',detail:['deposit','exchange','withdrawal','dividend','interest','fee','internal_trade','noncash_transfer','equity_sale'].map(k=>count(k)+' '+k.replaceAll('_',' ')).join('; ')+'.'},
+        {label:'Running and daily cash',status:core.length+' running and '+daily.length+' daily comparisons',detail:core.filter(x=>isZero(x.variance)).length+' running and '+daily.filter(x=>isZero(x.variance)).length+' daily comparisons show zero variance.'},
+        {label:'Holdings and investment change',status:holding+'/'+periods.length+' cash and fund comparisons tie',detail:investment+'/'+periods.length+' reported investment-change comparisons tie.'},
+        {label:'Comparable YTD amounts',status:ytd.length?ytdMatches+'/'+ytd.length+' comparisons tie':'No supported comparison in loaded periods',detail:'Only overlapping reported increments or supported January resets are compared; tax classifications are not cash proof.'},
+        {label:'Evidence holds and independent substantiation',status:!evidenceReady?'Evidence unavailable':holds.length?holds.length+' required hold(s) open':'No required holds in loaded set',detail:'Independent GL, prior close, necessary custody support and formal Controller approval are not established here.'}
+      ],
       actions:sections.at(-1).lines.slice(0,-1),
-      outstanding:[sections[1].lines[0],...(holds.length?[holds.length+' required holds remain unresolved. See full review memo and draft workbook for action-by-action details.']:[])],
+      outstanding:[...(f.issues??[]).slice(0,3),'Confirm the loaded period population, exact account ownership and external support before close.',...(holds.length?[holds.length+' required holds remain unresolved. See the Resolution tracker and full evidence record.']:[])],
       limitation:sections.at(-1).lines.at(-1)
     });
   }
@@ -852,7 +931,7 @@
   const onReset=$('reset').onclick;
   $('reset').onclick=function(e){onReset.call(this,e);refresh()};
   id('review-import').disabled=true;
-  Promise.all([import('./controller-model.mjs'),import('./controller-exports.mjs')]).then(([model,exports])=>{
+  Promise.all([import('./controller-model.mjs'),import('./controller-exports.mjs?v=ac33ff6fbb340bac')]).then(([model,exports])=>{
     api={...model,...exports};id('procedure').disabled=false;refresh();
   }).catch(()=>text('status','Controller tools could not initialize; original Studio remains available.'));
 })();

@@ -44,7 +44,9 @@
   into('cg-resolve-content', exceptionHeading, exceptions, by('cg-close-exception'), note, recordBar, by('cg-close-message'));
   into('cg-notes-content', by('cg-close-history'), card('history'));
   into('cg-export-content', ctlButtons, exportCaveat);
-  into('cg-archive-content', by('csv'), by('cg-close-review-export'), by('export'));
+  // Controller deliverables first. Keep original backup, procedure, detailed
+  // memo and CSV controls (and their guards) in the supporting disclosure.
+  into('cg-archive-content', by('cg-close-memo'), by('cg-close-procedure'), by('csv'), by('cg-close-review-export'), by('export'));
   into('cg-advanced-content', by('upload').closest('label'), by('sample'), by('demo'), by('reset'), by('cg-close-review-import').closest('label'), advancedRaw);
   into('cg-corrections-content', by('reviewCard'));
   into('cg-activity-content', card('activity'));
@@ -192,7 +194,10 @@
     const ready = Boolean(original && result);
     showAcceptedCoverage(ready);
     for (const b of steps) if (b.dataset.cgGo !== 'upload') b.disabled = !ready;
-    const canExport = ready && !by('cg-close-workpaper').disabled;
+    const finalWorkpaper=by('cg-close-workpaper');
+    const canExport = ready && !finalWorkpaper.disabled;
+    finalWorkpaper.hidden=!canExport; // Presentation only; Controller owns disabled state.
+    const hasDraft=ready&&by('cg-close-draft-workpaper')?.disabled===false;
     const close = by('cg-close-status');
     const financial=close.dataset.financial;
     const unverifiedSource=ready&&financial==='unverified';
@@ -239,11 +244,11 @@
     const scope = !period || period === 'all' ? 'All loaded months' : period;
     setText('cg-export-action', !ready ? 'Upload a statement before downloading a workpaper.'
       : (preserved?'Exports refer only to the previously loaded statements ('+range+'), not the replacement. ':'')+
-        (controlBlocked ? 'Final exports are blocked. Return to Review or save the draft memo to document the difference.'
-        : unverifiedSource ? 'This imported or demo dataset has not been qualified from its original PDF. Final Excel and CSV exports are blocked.'
-        : evidenceHeld ? 'Required evidence is missing. Review the holds in Review, or save the draft memo and review backup. A note does not clear a hold.'
-        : evidenceUnavailable ? 'Final exports are blocked until evidence checks run. Save the draft memo or review backup.'
-        : canExport ? scope + ' will be included. Download the Excel workpaper and, if needed, the review memo.'
+        (controlBlocked ? 'Final exports are blocked. Return to Review or open Supporting records and recovery to document the difference.'
+        : unverifiedSource ? 'This dataset is not qualified from its original PDF. Final exports are blocked. Supporting records and recovery remain available.'
+        : evidenceHeld ? (hasDraft?'Required evidence is open. Download the draft workpaper and Controller memo for review. Final exports remain blocked.':'Required evidence is open. Review the holds or use Supporting records and recovery. Final exports remain blocked.')
+        : evidenceUnavailable ? 'Final exports are blocked until evidence checks run. Use Supporting records and recovery if needed.'
+        : canExport ? scope + ' will be included. Download the statement workpaper and Controller memo.'
         : 'The workpaper is not ready yet.'));
     if (ready) {
       const m=by('cg-close-memo'), phrasing=blocked?'Download draft review memo (.html)':'Download review memo (.html)';
@@ -332,7 +337,7 @@
   by('cg-close-period').addEventListener('change', () => sync(false));
   by('reset').addEventListener('click', () => go('upload'));
   const observe = new MutationObserver(() => sync());
-  for (const id of ['pdfStatus','cg-close-status','cg-close-workpaper','message']) {
+  for (const id of ['pdfStatus','cg-close-status','cg-close-workpaper','cg-close-draft-workpaper','message'].filter(id=>by(id))) {
     observe.observe(by(id),{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['disabled','data-financial','data-semantic','data-holds','data-intake-state','data-financial-basis','data-coverage-locations']});
   }
   // The supplied Studio loads a demonstration for engineering by default.
