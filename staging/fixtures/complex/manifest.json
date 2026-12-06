@@ -1,0 +1,101 @@
+{
+  "label": "Fictional practice statements, not custodian records",
+  "source": "Deterministic secondary teaching data; no financial originals or client records used.",
+  "documents": [
+    {
+      "period": "2041-01",
+      "file": "2041-01.pdf",
+      "events": 25,
+      "categories": {
+        "deposit": 5,
+        "withdrawal": 5,
+        "interest": 4,
+        "dividend": 3,
+        "fee": 2,
+        "exchange": 2,
+        "internal_trade": 2,
+        "noncash_transfer": 1,
+        "equity_sale": 1
+      },
+      "runningChecks": 24,
+      "pages": 6,
+      "sha256": "a4c79b978d1c711a3db9325ce72ed5196ffe6a652194fcb882db606de9b10fc7"
+    },
+    {
+      "period": "2041-02",
+      "file": "2041-02.pdf",
+      "events": 25,
+      "categories": {
+        "deposit": 5,
+        "withdrawal": 5,
+        "interest": 4,
+        "dividend": 3,
+        "fee": 2,
+        "exchange": 2,
+        "internal_trade": 2,
+        "noncash_transfer": 1,
+        "equity_sale": 1
+      },
+      "runningChecks": 24,
+      "pages": 6,
+      "sha256": "9d2626c77330b50e72a3f2df709a5f11994d97117928921b5c8f5dc9aa58279e"
+    },
+    {
+      "period": "2041-03",
+      "file": "2041-03.pdf",
+      "events": 25,
+      "categories": {
+        "deposit": 5,
+        "withdrawal": 5,
+        "interest": 4,
+        "dividend": 3,
+        "fee": 2,
+        "exchange": 2,
+        "internal_trade": 2,
+        "noncash_transfer": 1,
+        "equity_sale": 1
+      },
+      "runningChecks": 24,
+      "pages": 6,
+      "sha256": "831615924b633c4840f383c8aea86cf594eb38135e915be2a32760b22b46218b"
+    },
+    {
+      "period": "2041-04",
+      "file": "2041-04.pdf",
+      "events": 25,
+      "categories": {
+        "deposit": 5,
+        "withdrawal": 5,
+        "interest": 4,
+        "dividend": 3,
+        "fee": 2,
+        "exchange": 2,
+        "internal_trade": 2,
+        "noncash_transfer": 1,
+        "equity_sale": 1
+      },
+      "runningChecks": 24,
+      "pages": 6,
+      "sha256": "6147a4d6a082645adc7a15f29f4517c79bcd489858e9f04d520592d61102d935"
+    },
+    {
+      "period": "2041-05",
+      "file": "2041-05.pdf",
+      "events": 25,
+      "categories": {
+        "deposit": 5,
+        "withdrawal": 5,
+        "interest": 4,
+        "dividend": 3,
+        "fee": 2,
+        "exchange": 2,
+        "internal_trade": 2,
+        "noncash_transfer": 1,
+        "equity_sale": 1
+      },
+      "runningChecks": 24,
+      "pages": 6,
+      "sha256": "dc93112ab1059a97b61e9b314b050e47c6cf5e435153a425e45869df173b4a97"
+    }
+  ]
+}
