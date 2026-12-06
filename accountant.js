@@ -154,6 +154,7 @@
   function go(k, focus = true) {
     if (!steps.some(b => b.dataset.cgGo === k)) return;
     active = k;
+    const practice=by('cg-practice-start');if(practice)practice.hidden=k!=='upload';
     for (const b of steps) {
       const on = b.dataset.cgGo === k;
       if (on) b.setAttribute('aria-current','step'); else b.removeAttribute('aria-current');
@@ -210,11 +211,11 @@
     const outcome=controlBlocked?(financial==='unavailable'?'Financial validation is unavailable.':'Does not match the supplied controls.')+' Final Excel and CSV exports are blocked.':
         unverifiedSource?match+' Reload the original PDF for qualified checks. Final Excel and CSV exports are blocked.':
         evidenceHeld?holdText:evidenceUnavailable?match+' Evidence checks are unavailable. Final Excel and CSV exports are blocked.':
-        canExport?match+' Evidence and approval may still be open.':ready?'Preparing the review and exports…':'No statement loaded. Start with Upload.';
+        canExport?match+' Evidence and approval may still be open.':ready?'Preparing the review and exports…':'No statement loaded. Start with Intake.';
     const status = by('cg-flow-status');
     status.dataset.state = failed || blocked ? 'blocked' : pending ? 'busy' : canExport ? 'matched' : 'waiting';
     setText('cg-flow-status', preserved ? replacementText+'Review and exports still refer to '+range+'. '+outcome
-      : failed ? (locations.length?'Statement not loaded. Check the activity locations listed in Upload.':'Statement not loaded. Follow the correction in Upload.')
+      : failed ? (locations.length?'Statement not loaded. Check the activity locations listed in Intake.':'Statement not loaded. Follow the correction in Intake.')
       : pending ? 'Checking statement totals and transactions…' : outcome);
     const files = by('pdfFiles').files.length;
     let help = pending ? 'Checking the account totals and activity. This can take a few seconds.' : '';
@@ -238,9 +239,9 @@
     const scope = !period || period === 'all' ? 'All loaded months' : period;
     setText('cg-export-action', !ready ? 'Upload a statement before downloading a workpaper.'
       : (preserved?'Exports refer only to the previously loaded statements ('+range+'), not the replacement. ':'')+
-        (controlBlocked ? 'Final exports are blocked. Return to Resolve or save the draft memo to document the difference.'
+        (controlBlocked ? 'Final exports are blocked. Return to Review or save the draft memo to document the difference.'
         : unverifiedSource ? 'This imported or demo dataset has not been qualified from its original PDF. Final Excel and CSV exports are blocked.'
-        : evidenceHeld ? 'Required evidence is missing. Review the holds in Resolve, or save the draft memo and review backup. A note does not clear a hold.'
+        : evidenceHeld ? 'Required evidence is missing. Review the holds in Review, or save the draft memo and review backup. A note does not clear a hold.'
         : evidenceUnavailable ? 'Final exports are blocked until evidence checks run. Save the draft memo or review backup.'
         : canExport ? scope + ' will be included. Download the Excel workpaper and, if needed, the review memo.'
         : 'The workpaper is not ready yet.'));

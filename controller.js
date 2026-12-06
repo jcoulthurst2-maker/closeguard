@@ -187,11 +187,51 @@
   }
   function visibleExceptions(){const period=id('period').value;return [...excMap.values()].filter(e=>e.semantic||e.period==null||period==='all'||period===e.period)}
   function summarizeException(e,audit=false){return [e.fact,e.inference?'Inference: '+e.inference:'',e.proposedTreatment?'Proposed treatment: '+e.proposedTreatment:'',e.question?'Question: '+e.question:'',e.nextStep?'Next action: '+e.nextStep:'',...(e.details||[]).map(x=>'Evidence needed: '+x),...((audit?e.claimAuditLines:e.claimLines)||[]),e.authority?'Authority: '+e.authority:'',...(e.evidence||[]).map(evidenceText)].filter(Boolean)}
+  const queueNode=$('cg-work-queue'), briefNode=$('cg-period-brief');
+  let queueRenderedKey='';
+  function queueText(e){
+    const row=original?.events?.find(x=>x.id===e.eventId);
+    const lead=row?row.description+(row.amount?' · USD '+row.amount:''):e.fact||titleCase(e.kind);
+    return {lead:lead.slice(0,155),next:(e.question||e.nextStep||'Inspect the source and record the next action.').slice(0,220)};
+  }
+  function renderExceptionQueue(ex){
+    if(!queueNode)return;
+    const queue=[...ex].sort((a,b)=>Number(!!b.blocking)-Number(!!a.blocking));
+    const facts=queue.map(e=>[e.id,e.blocking,e.period,e.evidence?.[0]?.page,queueText(e)]);
+    const key=JSON.stringify(facts);if(key===queueRenderedKey)return;
+    queueRenderedKey=key;queueNode.replaceChildren();
+    if(!queue.length){queueNode.append(el('p','No exception items were identified in the selected scope. This is not approval.'));return;}
+    const u=el('ul','');u.className='cg-queue-list';
+    facts.slice(0,20).forEach(([key,hold,month,page,copy])=>{
+      const item=el('li',''),p=el('span',hold?'Required hold':'Check or note'),b=el('button','');
+      const detail=el('small',[month,page?'PDF page '+page:null,copy.next].filter(Boolean).join(' · '));
+      p.className='cg-priority';b.type='button';b.append(el('strong',copy.lead),detail);
+      b.addEventListener('click',()=>{id('exceptions').value=key;showException();const target=id('exception');target.tabIndex=-1;target.focus();});
+      item.append(p,b);u.append(item);
+    });queueNode.append(u);
+    if(queue.length>20)queueNode.append(el('p','First 20 of '+queue.length+' items are shown. Use the full exception selector to inspect the rest.'));
+  }
+  function renderPeriodBrief(periods){
+    if(!briefNode)return;briefNode.replaceChildren();
+    if(!periods.length)return;
+    const f=financial(), last=periods.at(-1);
+    const range=periods.length===1?last.period:periods[0].period+' through '+last.period;
+    const docs=typeof getTrustedPdfIdentity==='function'?getTrustedPdfIdentity(original)?.documents??[]:[];
+    const account=docs.some(x=>x.documentSha256==='73f98dc4fac1317c0be9f700cc5551daab2a0f0e53a0b920f66e84a557febab4')
+      ?'Practice brokerage account':docs.some(x=>x.accountIdentityStatus==='masked-source-token')?'Statement account marker checked':'Account identity not independently established';
+    const fields=[
+      ['Opening'+(periods.length>1?' · first shown':''),fmt(periods[0].report.opening)],
+      ['Reported close'+(periods.length>1?' · last shown':''),fmt(last.report.closing)],
+      ['Calculated close'+(periods.length>1?' · last shown':''),fmt(last.report.calculated)]
+    ];
+    for(const [label,value] of fields){const card=el('article','');card.append(el('span',label+' (USD)'),el('strong',value));briefNode.append(card);}
+    briefNode.append(el('p',range+' · '+account+' · '+state.sourceKind+' · Last shown statement variance: '+fmt(last.report.variance)+' USD. '+(f.status==='pass'?'Statement controls tie only.':'Statement controls are not cleared.')+' '+(holds.length?holds.length+' required evidence hold(s).':'No required evidence holds reported in the loaded set.')+' No posting or sign-off.'));
+  }
   function setSelectable(){
     const list=id('exceptions'), prior=list.value, ex=visibleExceptions();
-    list.replaceChildren(option('','Select an exception'),...ex.map(e=>option(e.id,(e.period?e.period+' · ':'')+titleCase(e.kind)+(e.eventId?' · '+e.eventId:''))));
+    list.replaceChildren(option('','Select an exception'),...ex.map(e=>option(e.id,(e.period?e.period+' · ':'')+queueText(e).lead)));
     if (ex.some(e=>e.id===prior)) list.value=prior;
-    showException();
+    renderExceptionQueue(ex);showException();
   }
   function showException(){
     const e=excMap.get(id('exceptions').value), node=id('exception');
@@ -200,7 +240,15 @@
     if(!e)return;
     const last=notes.filter(n=>noteApplies(n,e)).at(-1);
     node.append(el('p','Status: '+(e.semantic?e.status+(last?' · '+disposition[last.disposition]+' (note only)':''):last?disposition[last.disposition]+' (local note only)':e.status||'Open')));
-    summarizeException(e).forEach(line=>node.append(el('p',line)));
+    if(e.evidence?.length){
+      node.append(el('h4','Source evidence'));
+      for(const src of e.evidence){
+        const loc=[src.source,src.page!=null?'Page '+src.page:null,src.row!=null?'Row '+src.row:null].filter(Boolean).join(' · ');
+        if(loc)node.append(el('p',loc));
+        if(src.text)node.append(el('blockquote',src.text));
+      }
+    }
+    summarizeException({...e,evidence:[]}).forEach(line=>node.append(el('p',line)));
   }
   function renderNotes(){
     const selected=id('period').value, inScope=n=>selected==='all'||excMap.get(n.id)?.period==null||excMap.get(n.id)?.period===selected;
@@ -260,14 +308,14 @@
       id('status').dataset.financial=id('status').dataset.financialBasis=id('status').dataset.semantic='';
       id('status').dataset.holds='0';
       text('status','No statement loaded. Import PDFs or run the synthetic PDF example.');
-      id('summary').replaceChildren();renderSupplemental([]);
+      id('summary').replaceChildren();renderSupplemental([]);renderPeriodBrief([]);
       id('workpaper').disabled=id('memo').disabled=true;
       setSelectable();
       renderNotes();
       return;
     }
     const periods=selectedPeriods();
-    setCloseStatus();renderSupplemental(periods);
+    setCloseStatus();renderSupplemental(periods);renderPeriodBrief(periods);
     table('cg-close-summary',['Period',...fields.map(x=>x[1])],periods.map(p=>[p.period,...fields.map(([key])=>fmt(p.report[key]))]));
     id('workpaper').disabled=!finalAllowed();id('memo').disabled=false;id('procedure').disabled=false;
     setSelectable();renderNotes();
@@ -332,6 +380,19 @@
     const ytd=periods.flatMap(p=>(p.source.ytdComparisons||[]).map(x=>[p.period,x.key,moneyCell(x.reportedMonthly),moneyCell(x.ytdMovement),moneyCell(x.variance)]));
     const gross=periods.flatMap(p=>Object.entries(p.report.gross||{}).map(([k,v])=>[p.period,k,moneyCell(v)]));
     const sheets=[
+      {name:'Review cover',rows:[
+        ['Month-end statement workpaper','Reporting scope or finding'],
+        ['Account scope',state.sourceKind],['Currency','USD'],
+        ['Periods included',periods.map(p=>p.period).join(', ')],
+        ['Source PDFs',periods.map(p=>sourceByPeriod.get(p.period)?.sourceName??'Not established').join(' | ')],
+        ['Financial disposition',financial().summary],
+        ['Required evidence holds, loaded set',holds.length],
+        ['Review items in scope',exceptions.length],
+        ['Actions','See Exceptions, Review log and Financial source fields.'],
+        ['Independent GL status','Not substantiated by this statement workbook. Optional practice cash comparison is a separate exhibit.'],
+        ['Preparation basis','Exact fixed-point calculations are recorded as values. They are not editable spreadsheet formulas.'],
+        ['Approval authority','Review only. No authorization to post, change accounting policy, or approve this close.']
+      ]},
       {name:'Rollforward',rows:[['Statement-only workpaper. No GL substantiation, posting or approval.'],[state.sourceKind+'. USD; signed movements. Internal sweeps excluded from external activity.'],[financial().summary],
         ['Period',...fields.map(x=>x[1]),'Cash open','Cash close','Fund open','Fund close','Dividends','Interest','Other account exchanges','Noncash transfers','Internal sweeps (net cash impact)','Reported investment change','Calculated investment change','Investment variance'],
         ...periods.map(p=>[p.period,...fields.map(([key])=>moneyCell(p.report[key])),...['cashOpen','cashClose','fundOpen','fundClose','dividends','interest','exchanges','noncashTransfers','sweeps','reportedInvestment','calculatedInvestment','investmentVariance'].map(x=>moneyCell(p.report[x]))])]},
