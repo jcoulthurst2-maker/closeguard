@@ -279,13 +279,16 @@
     node.replaceChildren();
     if(!e)return;
     const last=notes.filter(n=>noteApplies(n,e)).at(-1);
-    node.append(el('p','Status: '+(e.semantic?e.status+(last?' · '+disposition[last.disposition]+' (note only)':''):last?disposition[last.disposition]+' (local note only)':e.status||'Open')));
+    const statusLine=el('p','Status: '+(e.semantic?e.status+(last?' · '+disposition[last.disposition]+' (note only)':''):last?disposition[last.disposition]+' (local note only)':e.status||'Open'));
+    statusLine.className='cw-exception-status';node.append(statusLine);
     if(e.evidence?.length){
       node.append(el('h4','Source evidence'));
       for(const src of e.evidence){
         const loc=[src.source,src.page!=null?'Page '+src.page:null,src.row!=null?'Row '+src.row:null].filter(Boolean).join(' · ');
-        if(loc)node.append(el('p',loc));
-        if(src.text)node.append(el('blockquote',src.text));
+        const evidence=el('figure','');evidence.className='cw-source-evidence';
+        if(loc)evidence.append(el('figcaption',loc));
+        if(src.text)evidence.append(el('blockquote',src.text));
+        node.append(evidence);
       }
     }
     const details=el('details',''), detailsSummary=el('summary','Evidence details');

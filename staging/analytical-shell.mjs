@@ -53,7 +53,7 @@ if(shell){
  const prev=button('Previous rows',()=>{page--;renderRows();(list.querySelector('button')||q('search')).focus();});
  const next=button('Next rows',()=>{page++;renderRows();(list.querySelector('button')||q('search')).focus();});
  txPager.append(prev,counts,next);
- const returnToActivity=button('Back to transactions',()=>{if(dialog.open)dialog.close();else {selectView('activity');(lastTransaction&&lastTransaction.offsetWidth?lastTransaction:q('search')).focus();}});
+ const returnToActivity=button('Back to transactions',()=>{if(sheetMode==='transaction')closeContext();else {selectView('activity');(lastTransaction&&lastTransaction.offsetWidth?lastTransaction:q('search')).focus();}});
  returnToActivity.className='cw-back-tx';txControls.append(returnToActivity);
  let lastPacket=null,lastTransaction=null,lastSelected=null;
  let links=new Map();
@@ -61,9 +61,9 @@ if(shell){
   const row=original?.events?.find(r=>r.id===selected);if(!row)return;
   const id='semantic-hold:'+row.period+':'+row.id, control=q('cg-close-exceptions');
   if(![...control.options].some(x=>x.value===id))return;
-  const origin=dialog.open?returnFocus:jumpToHold;
-  switchDraftBefore();control.value=id;control.dispatchEvent(new Event('change',{bubbles:true}));
-  draftText.value=drafts.get(id)??'';openSheet('review',origin);
+  const origin=sheetMode==='transaction'?returnFocus:jumpToHold;
+  control.value=id;control.dispatchEvent(new Event('change',{bubbles:true}));
+  openSheet('review',origin);
  });
  jumpToHold.hidden=true;txControls.prepend(jumpToHold);
  const categoryLabels={deposit:'Deposit',withdrawal:'Withdrawal',exchange:'Account exchange',dividend:'Dividend',interest:'Interest',fee:'Fee',internal_trade:'Internal trade',noncash_transfer:'Noncash transfer',equity_sale:'Equity sale'};
@@ -117,7 +117,7 @@ if(shell){
   if(!e.target.closest('button'))return;lastTransaction=e.target.closest('button');
   selectedEvidence();const old=e.target.closest('button');lastTransaction=links.get(old.textContent)||old;
   for(const [id,b] of links)b.setAttribute('aria-current',String(id===selected));
-  if(phone.matches)openSheet('transaction',lastTransaction);else txTitle.focus();
+  if(phone.matches||sheetMode)openSheet('transaction',lastTransaction);else txTitle.focus();
  });
  new MutationObserver(selectedEvidence).observe(q('selection'),{childList:true,subtree:true,characterData:true});
  // Preserve actual form and its change handlers; the inline Studio remains unmodified.
@@ -128,53 +128,92 @@ if(shell){
  inspectorPane.append(make('h3','Evidence and review note'),inspector);
  resolve.insertBefore(reviewGrid,resolve.querySelector('.cg-next'));reviewGrid.append(queuePane,inspectorPane);
  inspector.querySelector('h3')?.setAttribute('hidden','');
- const fallback=q('cg-close-exceptions').closest('label');
+ const exceptionSelect=q('cg-close-exceptions'), dispositionSelect=q('cg-close-disposition');
+ const fallback=exceptionSelect.closest('label'), decisionLabel=dispositionSelect.closest('label');
+ for(const node of decisionLabel.childNodes)if(node.nodeType===Node.TEXT_NODE&&node.textContent.trim())node.textContent='Note type';
+ q('cg-close-exception').after(decisionLabel.closest('.reviewgrid')); 
  const showFallback=make('details','','cw-legacy-select');showFallback.append(make('summary','Select an item by reference'),fallback);
  inspectorPane.append(showFallback);const backToQueue=button('Back to exception queue',()=>{(queue.querySelector('[aria-current="true"],button')||queuePane.querySelector('h3')).focus();});
  backToQueue.className='cw-back-queue';queuePane.querySelector('h3').tabIndex=-1;
  inspectorPane.append(backToQueue);
  inspectorPane.append(q('cg-notes-details'));
  // Never let an unsaved note silently move from one item to another.
- const draftText=q('cg-close-note');let priorOption='',draftPacket=null;const drafts=new Map();
- function switchDraftBefore(){if(draftPacket!==original){drafts.clear();draftPacket=original;}priorOption=q('cg-close-exceptions').value;if(priorOption)drafts.set(priorOption,draftText.value);}
- queue.addEventListener('click',e=>{if(e.target.closest('button'))switchDraftBefore();},true);
- queue.addEventListener('click',e=>{
-  if(!e.target.closest('button'))return;
-  const value=q('cg-close-exceptions').value;if(value!==priorOption)draftText.value=drafts.get(value)??'';
-  for(const b of queue.querySelectorAll('button'))b.removeAttribute('aria-current');
-  e.target.closest('button').setAttribute('aria-current','true');
- });
- const dialog=make('dialog','','cw-context');dialog.setAttribute('aria-labelledby','cw-context-title');
- const dialogHeader=make('div','','cw-context-head'),dialogTitle=make('h2','Review evidence');dialogTitle.id='cw-context-title';
- const dialogBody=make('div','','cw-context-body');const closeSheet=button('Close',()=>dialog.close());closeSheet.setAttribute('aria-label','Close evidence panel');
- const noteShortcut=button('Go to note',()=>{q('cg-close-note').focus();q('cg-close-note').scrollIntoView({block:'center'});});
- const dialogControls=make('div','','cw-context-controls');dialogControls.append(noteShortcut,closeSheet);
- dialogHeader.append(dialogTitle,dialogControls);dialog.append(dialogHeader,dialogBody);shell.append(dialog);
- let returnFocus=null,sheetMode='';
- function requiredQueueButtons(){return [...queue.querySelectorAll('li')].filter(li=>li.querySelector('.cg-priority')?.textContent==='Required hold').map(li=>li.querySelector('button')).filter(Boolean);}
- function focusEvidence(target){target.tabIndex=-1;target.focus({preventScroll:true});dialogBody.scrollTop=0;}
- function openSheet(mode,trigger){
-  if(!dialog.open)returnFocus=trigger;
-  if(sheetMode==='transaction'&&mode!=='transaction')preparePanels.activity.append(detail);
-  if(sheetMode==='review'&&mode!=='review')reviewGrid.append(inspectorPane);
-  sheetMode=mode;
-  dialogTitle.textContent=mode==='transaction'?'Transaction evidence':'Evidence and review note';
-  noteShortcut.hidden=mode!=='review';
-  dialogBody.append(mode==='transaction'?detail:inspectorPane);
-  backToQueue.hidden=true;
-  if(!dialog.open)dialog.showModal();
-  focusEvidence(mode==='transaction'?txTitle:q('cg-close-exception'));
+ const draftText=q('cg-close-note');let draftPacket=null;const drafts=new Map();
+ const resetDraftPacket=()=>{if(draftPacket!==original){drafts.clear();draftPacket=original;}};
+ function storeDraft(){
+  resetDraftPacket();
+  const key=exceptionSelect.value;
+  if(key)drafts.set(key,{note:draftText.value,disposition:dispositionSelect.value});
  }
- dialog.addEventListener('close',()=>{
-  if(sheetMode==='transaction')preparePanels.activity.append(detail);
-  if(sheetMode==='review')reviewGrid.append(inspectorPane);
-  backToQueue.hidden=false;
+ function loadDraft(){
+  resetDraftPacket();
+  const saved=drafts.get(exceptionSelect.value);
+  draftText.value=saved?.note??'';
+  dispositionSelect.value=saved?.disposition??'requested';
+  for(const b of queue.querySelectorAll('button'))b.setAttribute('aria-current',String(b.dataset.exceptionId===exceptionSelect.value));
+ }
+ draftText.addEventListener('input',storeDraft);
+ dispositionSelect.addEventListener('change',storeDraft);
+ exceptionSelect.addEventListener('change',loadDraft);
+ q('cg-close-period').addEventListener('change',loadDraft);
+ q('cg-close-record').addEventListener('click',storeDraft);
+ queue.addEventListener('click',e=>{if(e.target.closest('button'))loadDraft();});
+ const jumpNote=()=>{draftText.focus();draftText.scrollIntoView({block:'nearest'});};
+ function contextChrome(box,titleId,close) {
+  box.setAttribute('aria-labelledby',titleId);
+  const header=make('div','','cw-context-head'),title=make('h2','Review evidence');title.id=titleId;
+  const body=make('div','','cw-context-body'), dismiss=button('Close',close);dismiss.setAttribute('aria-label','Close evidence panel');
+  const shortcut=button('Go to note',jumpNote), actions=make('div','','cw-context-controls');
+  actions.append(shortcut,dismiss);header.append(title,actions);box.append(header,body);
+  return {box,body,title,shortcut};
+ }
+ const dialog=make('dialog','','cw-context'), dock=make('aside','','cw-context cw-docked');
+ dock.hidden=true;shell.append(dialog);work.append(dock);
+ const mobile=contextChrome(dialog,'cw-context-title',()=>dialog.close());
+ const desktop=contextChrome(dock,'cw-dock-title',()=>closeContext());
+ let returnFocus=null,sheetMode='',previousOption='';
+ function requiredQueueButtons(){return [...queue.querySelectorAll('li')].filter(li=>li.querySelector('.cg-priority')?.textContent==='Required hold').map(li=>li.querySelector('button')).filter(Boolean);}
+ function focusEvidence(target,body,reset){if(reset)body.scrollTop=0;target.tabIndex=-1;target.focus({preventScroll:true});}
+ function restoreContext(mode){
+  if(mode==='transaction')preparePanels.activity.append(detail);
+  if(mode==='review')reviewGrid.append(inspectorPane);
+ }
+ function closeContext(restoreFocus=true){
+  if(dialog.open){dialog.close();return;}
   const target=returnFocus;
-  sheetMode='';returnFocus=null;
-  if(target?.isConnected&&target.getClientRects().length)target.focus({preventScroll:true});
+  restoreContext(sheetMode);dock.hidden=true;work.classList.remove('cw-inspecting');
+  sheetMode='';returnFocus=null;previousOption='';backToQueue.hidden=false;
+  if(restoreFocus&&target?.isConnected&&target.getClientRects().length)target.focus({preventScroll:true});
+ }
+ function openSheet(mode,trigger){
+  const active=sheetMode, sameItem=previousOption===q('cg-close-exceptions').value;
+  if(trigger?.isConnected&&!dock.contains(trigger)&&!dialog.contains(trigger))returnFocus=trigger;
+  if(active&&active!==mode)restoreContext(active);
+  sheetMode=mode;previousOption=q('cg-close-exceptions').value;
+  const ui=phone.matches?mobile:desktop;
+  ui.title.textContent=mode==='transaction'?'Transaction evidence':'Exception inspector';
+  ui.shortcut.hidden=mode!=='review';
+  ui.body.append(mode==='transaction'?detail:inspectorPane);
+  backToQueue.hidden=true;
+  if(phone.matches){if(!dialog.open)dialog.showModal();}
+  else{dock.hidden=false;work.classList.add('cw-inspecting');}
+  focusEvidence(mode==='transaction'?txTitle:q('cg-close-exception'),ui.body,active!==mode||!sameItem);
+ }
+ dialog.addEventListener('close',()=>{if(!dialog.open&&dock.hidden)closeContext();});
+ dock.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&!e.defaultPrevented){e.preventDefault();closeContext();}
+ });
+ phone.addEventListener('change',()=>{
+  if(sheetMode){
+   const mode=sheetMode,origin=returnFocus;
+   if(dialog.open)dialog.close();
+   dock.hidden=true;work.classList.remove('cw-inspecting');
+   openSheet(mode,origin);
+  }
  });
  function activateQueueItem(item,trigger){item.click();openSheet('review',trigger);}
- queue.addEventListener('click',e=>{const item=e.target.closest('button');if(e.isTrusted&&item&&phone.matches)openSheet('review',item);});
+ queue.addEventListener('click',e=>{const item=e.target.closest('button');if(e.isTrusted&&item)openSheet('review',item);});
+ q('cg-step-upload').addEventListener('click',()=>closeContext(false));
  const resolveJump=button('Review outstanding evidence',()=>{const item=requiredQueueButtons()[0];if(item)activateQueueItem(item,resolveJump);else q('cg-step-resolve').click();});resolveJump.className='cw-review-jump';
  exportAction.after(resolveJump);
  const controlsAtGlance=make('dl','','cw-states');controlsAtGlance.setAttribute('aria-label','Statement control and authority status');
@@ -212,11 +251,12 @@ if(shell){
   }
   resolveJump.hidden=q('cg-close-workpaper').disabled===false;
   if(!has)selectView('statement');
-  if(draftPacket!==original){drafts.clear();draftPacket=original;}
+  if(sheetMode==='review'&&!q('cg-close-exceptions').value)closeContext(false);
+  resetDraftPacket();
  }
  new MutationObserver(update).observe(q('cg-close-status'),{attributes:true,childList:true,subtree:true,attributeFilter:['data-financial','data-holds','data-semantic']});
  new MutationObserver(update).observe(queue,{childList:true,subtree:true});
  // New intake resets the view but not the controller; independent ledger is still optional.
- document.addEventListener('closeguard-pdf-admitted',()=>{if(dialog.open)dialog.close();selectView('statement');update();});
+ document.addEventListener('closeguard-pdf-admitted',()=>{closeContext(false);selectView('statement');update();});
  selectView('statement');update();shell.classList.add('cg-analytical');
 }

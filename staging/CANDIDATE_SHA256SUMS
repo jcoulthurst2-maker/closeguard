@@ -4,12 +4,12 @@ a3359ec2988895abd9ef6bb5f54bbd80540a404fefc2ab50273aa2c676a0ce4a  ./START_HERE.m
 085b1703a93c2fe2c1354f614cedcd1cbfafabbd6829bf860fd98045732575dd  ./account-identity.mjs
 205eb6055c3d5d55a4e1e40bbcdda57f36c818cd7fb98089516fee2fc9316553  ./accountant.css
 529356553d0487ee94e54907f5de7e42caa05af89da3f26f5c3274dacb7089a2  ./accountant.js
-85253e113ca0c1d0794816a7a7188949f4b28e0439e595a1b58f2824cf27a742  ./analytical-shell.mjs
+70d382f0e8e7595d5b50fa282cb8b7a55980eb4691376a52c823f852182f6a84  ./analytical-shell.mjs
 c8be7479e6d94e90b1d7137112962645d7e92f0248aa82845f46dde18ac0d0e7  ./controller-exports.mjs
 ab8c3bb49eddd06ba749998c13c0ae3ff2df38f427074a3053ffcf17ab904297  ./controller-memo-pdf.mjs
 74246deeb9083e9f9117f6ae24fed688d614fa4399acddf45d9fe55ec84b4f24  ./controller-model.mjs
 bdaace83c7eb3bdc097e1ff996354c46a03eeb91f8c6418deb1a0994b1d59c6a  ./controller.css
-35c9fded9fa3f168853ada807f69fdecb2dbfaf2c6b24e8d8270fc856eaa158e  ./controller.js
+0016319a3eb6ecd912eba5f08013c61d4c83789295f956802a667c8e570f70b9  ./controller.js
 d230532fa5a4db6f4de5d9010a21744a752c6514caf7ab41a163fc17a2f21ffc  ./fidelity-native.mjs
 bab78c0a0a3965b6d703d709464939883f9f7c78d14e8f98dcc2463279cec49c  ./financial-cells.mjs
 9e79e7a4fcc8dd3f4bf9a39b27d84a26dc46326e21db370b87a71a160b56a997  ./financial-constraints.mjs
@@ -24,7 +24,7 @@ f569c255fe6072bd62374115229ffabd56391ce0d977ad5fd122ed2d70aa9e8a  ./fixtures/com
 14709ced52b3fc2e3041925d320b690f3d8be6f744680eed252c00c79fabda1e  ./fixtures/practice-ledger.json
 73f98dc4fac1317c0be9f700cc5551daab2a0f0e53a0b920f66e84a557febab4  ./fixtures/practice-statement.pdf
 8ce1eea8c142f2b1d66d51eefd92810e2dcea1b5913ad1e523560c8db7cea30c  ./fixtures/synthetic.pdf
-7f74d9dd0c187e25afd050e22f0f642ae144667bcd96d72ea22831d0c98ca189  ./index.html
+25cd43365207d07d65950527cf7d95c828d726f361c80a818347544a95741fa6  ./index.html
 54d9407af8702a368bd254818b3d899cd750abec4fdfc51033bc58d991b8c6d9  ./native-controller-bridge.mjs
 98d57de8f2caaf2f92363fafde421a8aaa02e42aa8eed086a30e71b86bcfd604  ./pdf-evidence.mjs
 6879a08665658b387552680f28705902e9d19c7bc31bcf58efa5a8797f5a8a6a  ./pdf-intake.js
@@ -45,5 +45,5 @@ c1fb8861eca211bf5aea574358aba7039396c0c1824c2a1477cc126d398efd89  ./vendor/pdf-l
 9ed74da19dd8b600b6fa3379937e84d93f92d632323b26e54183b5ece8d31cd9  ./vendor/pdfjs/NOTICE.md
 246b088f414359637e6403753a1e815caa4bd20e9c645be4b5ef4c89f405aafa  ./vendor/pdfjs/pdf.min.mjs
 88b29a656ecf0b104c2ef1b620be099c523be2a57f27fbb8a42bdac6b8c9a4c0  ./vendor/pdfjs/pdf.worker.min.mjs
-9b542a8d07ba3974a6c22bd0de472249bc250fdb4764189ea846919652ae6f22  ./workbench.css
+9bf87f65f1f375ad8ab221e09f0f38a44b596966374d215ca6fff1fa53573b09  ./workbench.css
 4e3ca35ada4506d589071e24d9556d145d893603e2be46633fb6d6248d6e0873  ./workbench.mjs
