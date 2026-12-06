@@ -19,23 +19,42 @@ function invalidate(){
  if(latest&&view?.packet!==latest.packet){latest=null;request++;reportButton.disabled=true;message('Statement changed or a replacement is pending. Re-select the ledger after the current practice statement is qualified.','attention');}
  if(!latest&&!view)reportButton.disabled=true;
 }
-ready.addEventListener('click',async()=>{
- if(ready.disabled)return;
- const token=generation, prior=getPdfAttemptState();ready.disabled=true;by('pdfStatus').textContent='Opening the prepared fictional month…';
+const complex=by('cg-complex-sample'), label=by('cg-environment'), hint=by('cg-environment-hint');
+const loopback=location.hostname==='localhost'||location.hostname==='127.0.0.1'||location.hostname==='[::1]';
+if(loopback&&label&&hint){
+ label.textContent='LOCAL WORKSPACE · NO DOCUMENT UPLOAD';
+ hint.textContent='For the private case, select authorized originals here. Practice files are fictional.';
+}
+async function openPractice(batched=false){
+ if(ready.disabled||complex?.disabled)return;
+ const token=generation,prior=getPdfAttemptState();ready.disabled=true;if(complex)complex.disabled=true;
+ by('pdfStatus').textContent=batched?'Opening five fictional statements…':'Opening the prepared fictional month…';
  try{
-  const response=await fetch(new URL('./fixtures/practice-statement.pdf',import.meta.url));
-  if(!response.ok)throw Error('Practice statement could not be opened. Download the PDF and select it again.');
-  const bytes=await response.arrayBuffer();
-  if(await hash(bytes)!==practiceHash)throw Error('The practice statement could not be verified.');
+  let documents=[{path:'./fixtures/practice-statement.pdf',name:'Practice brokerage statement.pdf',sha256:practiceHash}];
+  if(batched){
+   const m=await fetch(new URL('./fixtures/complex/manifest.json',import.meta.url));
+   if(!m.ok)throw Error('The fictional case manifest is unavailable.');
+   const manifest=await m.json(), periods=['2041-01','2041-02','2041-03','2041-04','2041-05'];
+   if(!Array.isArray(manifest.documents)||manifest.documents.length!==5||!manifest.documents.every((d,i)=>d.period===periods[i]&&d.file===periods[i]+'.pdf'&&/^[a-f0-9]{64}$/.test(d.sha256)))throw Error('The fictional case is incomplete.');
+   documents=manifest.documents.map(d=>({path:'./fixtures/complex/'+d.file,name:'Fictional brokerage statement '+d.period+'.pdf',sha256:d.sha256}));
+  }
+  const files=await Promise.all(documents.map(async d=>{
+   const response=await fetch(new URL(d.path,import.meta.url));
+   if(!response.ok)throw Error('A practice statement could not be opened.');
+   const bytes=await response.arrayBuffer();
+   if(await hash(bytes)!==d.sha256)throw Error('A practice statement did not match its source fingerprint.');
+   return new File([bytes],d.name,{type:'application/pdf'});
+  }));
   if(token!==generation||prior!==getPdfAttemptState())return;
-  const transfer=new DataTransfer();
-  transfer.items.add(new File([bytes],'Practice brokerage statement.pdf',{type:'application/pdf'}));
+  const transfer=new DataTransfer();files.forEach(f=>transfer.items.add(f));
   by('pdfFiles').files=transfer.files;by('pdfFiles').dispatchEvent(new Event('change',{bubbles:true}));
   by('pdfConfirm').checked=true;by('pdfConfirm').dispatchEvent(new Event('change',{bubbles:true}));
   by('pdfRun').click();
  }catch(e){by('pdfStatus').textContent=e.message;by('cg-upload-action').textContent=e.message;}
- finally{ready.disabled=false;}
-});
+ finally{ready.disabled=false;if(complex)complex.disabled=false;}
+}
+ready.addEventListener('click',()=>openPractice());
+complex?.addEventListener('click',()=>openPractice(true));
 ledgerFile.addEventListener('change',async()=>{
  const file=ledgerFile.files[0];ledgerFile.value='';
  if(!file)return;

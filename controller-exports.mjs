@@ -53,14 +53,17 @@ export function statementScheduleCsv(rows, basis) {
 export function documentHtml(title, sections) {
   if (!Array.isArray(sections)) throw new Error('Document requires sections.');
   const safeTitle = htmlEscape(title);
-  const content = sections.map(({title, lines}) =>
-    '<section><h2>' + htmlEscape(title) + '</h2>' +
-    lines.map(line => '<p>' + htmlEscape(line) + '</p>').join('') + '</section>').join('');
+  const content = sections.map(({title, lines, table, appendix, pageBreak}) =>
+    '<section' + (appendix?' class="appendix"':pageBreak?' class="new-page"':'') + '><h2>' + htmlEscape(title) + '</h2>' +
+    lines.map(line => '<p>' + htmlEscape(line) + '</p>').join('') +
+    (table ? '<div class="table-wrap"><table><thead><tr>'+table.headers.map(h=>'<th scope="col">'+htmlEscape(h)+'</th>').join('')+
+      '</tr></thead><tbody>'+table.rows.map(row=>'<tr>'+row.map((value,i)=> i===0?'<th scope="row">'+htmlEscape(value)+'</th>':'<td>'+htmlEscape(value)+'</td>').join('')+'</tr>').join('')+
+      '</tbody></table></div>' : '') + '</section>').join('');
   return '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; base-uri \'none\'; form-action \'none\'">' +
     '<meta name="referrer" content="no-referrer"><title>' + safeTitle + '</title>' +
-    '<style>body{box-sizing:border-box;margin:0 auto;padding:1.25rem;max-width:52rem;font:15px/1.55 system-ui,sans-serif;color:#182b35}h1{font-size:1.7em;line-height:1.2}h2{font-size:1.1em;margin-top:1.6em;break-after:avoid}p{margin:.4em 0;white-space:pre-wrap;overflow-wrap:anywhere;orphans:3;widows:3}@media print{body{padding:0;color:#000}h1{font-size:16pt}body{font-size:10pt}}</style>' +
+    '<style>@page{size:auto;margin:0.62in}*{box-sizing:border-box}body{margin:0 auto;padding:1.4rem;max-width:56rem;font:15px/1.45 system-ui,sans-serif;color:#182b35}h1{border-bottom:3px solid #246474;padding-bottom:.55em;font-size:1.8em;line-height:1.15}h2{color:#184454;font-size:1.14em;margin:1.25em 0 .42em;break-after:avoid}p{margin:.42em 0;white-space:pre-wrap;overflow-wrap:anywhere;orphans:3;widows:3}section:not(.appendix){break-inside:avoid-page}main>section:first-of-type{background:#edf4f6;border-left:3px solid #246474;padding:.45em .85em .7em}main>section:first-of-type h2{margin-top:.4em}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin:.65em 0 .25em}th,td{text-align:right;border-bottom:1px solid #a7bac3;padding:.34em .5em;white-space:nowrap}th:first-child{text-align:left}thead th{color:#184454;background:#e0edf1}tbody th{font-weight:500}@media print{body{padding:0;font-size:9.5pt;color:#172c36}h1{font-size:16pt}section:not(.appendix)+.appendix,.new-page{break-before:page}thead{display:table-header-group}tr{break-inside:avoid}th,td{padding:.25em .4em}}</style>' +
     '</head><body><main><h1>' + safeTitle + '</h1>' + content + '</main></body></html>';
 }
 
@@ -124,14 +127,42 @@ function inline(value) {
   // literal leading underscore so source text like "_x0041_" survives.
   return xml(String(value).replace(/_(?=x[0-9a-fA-F]{4}_)/g,'_x005F_'));
 }
-function sheetXml(rows) {
+function sheetXml(rows, options = {}) {
+  const heading = Number.isInteger(options.heading) && options.heading >= 1 && options.heading <= rows.length ? options.heading : 1;
+  const headed = rows[heading - 1] ?? [];
+  // Formula objects are built by the controller from whitelisted numeric
+  // references. Strings from statements/notes remain inline literal cells.
+  function formulaAt(r,c){
+    const terms=options.formulas?.[r+':'+c];
+    if(!terms||!Array.isArray(terms)||!terms.length||terms.length>12)return '';
+    const cents=v=>typeof v==='number'&&Number.isFinite(v)&&Math.abs(v)<=1e12?
+      BigInt(v.toFixed(2).replace('.','')):null;
+    const cached=cents(rows[r]?.[c]);
+    if(cached===null)return '';
+    let sum=0n, absolute=0n, expression='';
+    for(const [rr,cc,sign] of terms){
+      if(!Number.isInteger(rr)||!Number.isInteger(cc)||rr<heading||rr>r||cc<0||cc>=16384||
+        rr===r&&cc===c||(sign!==1&&sign!==-1))return '';
+      const operand=cents(rows[rr]?.[cc]);
+      if(operand===null)return '';
+      absolute+=operand<0n?-operand:operand;
+      sum+=BigInt(sign)*operand;
+      expression+=(sign===-1?'-':expression?'+':'')+cellColumn(cc)+(rr+1);
+    }
+    if(sum!==cached||absolute>100000000000000n)return '';
+    return '<f>'+xml('ROUND('+expression+',2)')+'</f>';
+  }
+  const unitFor = j => options.money?.includes(j) || /(?:USD|Variance)$/i.test(String(headed[j])) && !/Unit|Basis/i.test(String(headed[j])) ? 2 :
+    options.precise?.includes(j) || /^(?:Quantity|Unit price)$/i.test(String(headed[j])) ? 3 : 0;
+  const finalColumn = cellColumn(Math.max(0, headed.length - 1));
   const data = [];
   const widths = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (!Array.isArray(row) || row.length > 16384) throw new Error('Invalid workpaper row.');
     const rowNo = i + 1;
-    const style = i === 0 ? ' s="1"' : '';
+    const header = rowNo === heading;
+    let lines = 1;
     const cells = [];
     for (let j = 0; j < row.length; j++) {
       const value = row[j];
@@ -139,29 +170,43 @@ function sheetXml(rows) {
       const ref = cellColumn(j) + rowNo;
       const rendered = String(value);
       if (rendered.length > 32767) throw new Error('A spreadsheet cell exceeds 32,767 characters.');
-      widths[j] = Math.max(widths[j] || 12, Math.min(72, rendered.length + 2));
+      widths[j] = (options.widths ?? [])[j] ?? Math.max(widths[j] || 12, Math.min(68, rendered.length + 3));
+      if (!header && typeof value === 'string') lines = Math.max(lines, rendered.split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(l.length / Math.max(6,widths[j]-4))),0));
+      const styleNo = header ? 1 : typeof value === 'number' ? unitFor(j) : options.cover&&j===0 ? 5 : 4;
+      const style = ' s="' + styleNo + '"';
       if (typeof value === 'number') {
         if (!Number.isFinite(value)) throw new Error('Workpaper requires a finite number.');
-        cells.push('<c r="' + ref + '"' + style + '><v>' + rendered + '</v></c>');
+        cells.push('<c r="' + ref + '"' + style + '>' + formulaAt(i,j) + '<v>' + rendered + '</v></c>');
       } else if (typeof value === 'boolean') {
         cells.push('<c r="' + ref + '"' + style + ' t="b"><v>' + Number(value) + '</v></c>');
       } else if (typeof value === 'string' || typeof value === 'bigint') {
         cells.push('<c r="' + ref + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' + inline(rendered) + '</t></is></c>');
       } else throw new Error('Unsupported workpaper cell type.');
     }
-    data.push('<row r="' + rowNo + '">' + cells.join('') + '</row>');
+    data.push('<row r="' + rowNo + '" ht="' + (header?29:Math.min(240,Math.max(17,lines*15+4))) + '" customHeight="1">' + cells.join('') + '</row>');
   }
   return prolog + '<worksheet xmlns="' + NS + '">' +
-    '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>' +
+    '<sheetViews><sheetView workbookViewId="0" showGridLines="0"><pane ySplit="' + heading + '" topLeftCell="A' + (heading+1) + '" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A' + (heading+1) + '" sqref="A' + (heading+1) + '"/></sheetView></sheetViews>' +
     (widths.length ? '<cols>' + widths.map((w,i) => '<col min="' + (i+1) + '" max="' + (i+1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>' : '') +
-    '<sheetData>' + data.join('') + '</sheetData></worksheet>';
+    '<sheetData>' + data.join('') + '</sheetData>' +
+    (options.filter && rows.length > heading ? '<autoFilter ref="A'+heading+':'+finalColumn+rows.length+'"/>' : '') +
+    '<pageMargins left="0.35" right="0.35" top="0.5" bottom="0.5" header="0.2" footer="0.2"/></worksheet>';
 }
 const styles = prolog + '<styleSheet xmlns="' + NS + '">' +
-  '<fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts>' +
-  '<fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
+  '<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00;[Red](#,##0.00);0.00"/><numFmt numFmtId="165" formatCode="#,##0.00########;[Red](#,##0.00########);0.00"/></numFmts>' +
+  '<fonts count="3"><font><sz val="11"/><color rgb="FF173242"/><name val="Calibri"/></font>'+
+  '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'+
+  '<font><b/><sz val="11"/><color rgb="FF173242"/><name val="Calibri"/></font></fonts>' +
+  '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'+
+  '<fill><patternFill patternType="solid"><fgColor rgb="FF184454"/><bgColor indexed="64"/></patternFill></fill>'+
+  '<fill><patternFill patternType="solid"><fgColor rgb="FFE7EFF2"/><bgColor indexed="64"/></patternFill></fill></fills>' +
   '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
   '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-  '<cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs>' +
+  '<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>'+
+  '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'+
+  [164,165].map(n=>'<xf numFmtId="'+n+'" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf>').join('')+
+  '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'+
+  '<xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>' +
   '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
 
 export function workbook(sheets) {
@@ -186,14 +231,14 @@ export function workbook(sheets) {
   const types = prolog + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + overrides + '</Types>';
   const wb = prolog + '<workbook xmlns="' + NS + '" xmlns:r="' + REL + '"><bookViews><workbookView/></bookViews><sheets>' +
     sheets.map(({name},i) => '<sheet name="' + inline(name) + '" sheetId="' + (i+1) + '" r:id="rId' + (i+1) + '"/>').join('') +
-    '</sheets></workbook>';
+    '</sheets><calcPr calcMode="auto" fullCalcOnLoad="1"/></workbook>';
   const workbookRels = prolog + '<Relationships xmlns="' + PKG + '">' + sheets.map((_s,i) =>
     '<Relationship Id="rId' + (i+1) + '" Type="' + REL + '/worksheet" Target="worksheets/sheet' + (i+1) + '.xml"/>').join('') +
     '<Relationship Id="rId' + (sheets.length+1) + '" Type="' + REL + '/styles" Target="styles.xml"/></Relationships>';
   const rootRels = prolog + '<Relationships xmlns="' + PKG + '"><Relationship Id="rId1" Type="' + REL + '/officeDocument" Target="xl/workbook.xml"/></Relationships>';
   return zip([['[Content_Types].xml',types],['_rels/.rels',rootRels],['xl/workbook.xml',wb],
     ['xl/_rels/workbook.xml.rels',workbookRels],['xl/styles.xml',styles],
-    ...sheets.map(({rows},i) => ['xl/worksheets/sheet' + (i+1) + '.xml',sheetXml(rows)])]);
+    ...sheets.map(({rows,options},i) => ['xl/worksheets/sheet' + (i+1) + '.xml',sheetXml(rows,options)])]);
 }
 
 // Review backup replays only original/history. Computed evidence still belongs

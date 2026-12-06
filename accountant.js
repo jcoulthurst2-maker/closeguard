@@ -266,6 +266,7 @@
   // the existing correction form without duplicating either control set.
   by('activity').addEventListener('click', e => {
     if (!e.target.closest('button')) return;
+    if (shell.classList.contains('cg-analytical')) return;
     go('resolve'); by('cg-corrections-details').open = true;
     by('reviewCard').querySelector('h2').setAttribute('tabindex','-1');
     by('reviewCard').querySelector('h2').focus();

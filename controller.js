@@ -25,6 +25,22 @@
   })??{status:'unavailable',summary:'The financial checks are unavailable.',issues:[]};
   const ties=()=>financial().status==='pass';
   const finalAllowed=()=>ties()&&evidenceReady&&holds.length===0;
+  const draftHoldsAllowed=()=>!!state&&['fidelity-pdf','synthetic-pdf'].includes(directPdfQualification.get(original))&&
+    ties()&&evidenceReady&&holds.length>0;
+  const draftHoldsButton=document.createElement('button');
+  draftHoldsButton.id='cg-close-draft-workpaper';
+  draftHoldsButton.type='button';
+  draftHoldsButton.textContent='Download draft workpaper with open holds (.xlsx)';
+  draftHoldsButton.title='Includes all loaded statement periods and all required holds. Review only.';
+  draftHoldsButton.disabled=draftHoldsButton.hidden=true;
+  id('workpaper').insertAdjacentElement('afterend',draftHoldsButton);
+  const briefButton=document.createElement('button');
+  briefButton.id='cg-close-brief';
+  briefButton.type='button';
+  briefButton.textContent='Download Controller brief (.html)';
+  briefButton.title='Three-part executive brief for print or save as PDF; full memo remains available.';
+  briefButton.disabled=briefButton.hidden=true;
+  id('memo').insertAdjacentElement('beforebegin',briefButton);
   const pdfAttempt=()=>typeof getPdfAttemptState==='function'?getPdfAttemptState():{status:'none',financialDisposition:null};
   function replacementNotice(){
     const attempt=pdfAttempt();
@@ -303,6 +319,8 @@
   }
   function redraw(){
     $('csv').disabled=!finalAllowed();
+    draftHoldsButton.disabled=draftHoldsButton.hidden=!draftHoldsAllowed();
+    briefButton.disabled=briefButton.hidden=!(state&&['fidelity-pdf','synthetic-pdf'].includes(directPdfQualification.get(original)));
     if(!api)return;
     if(!state){
       id('status').dataset.financial=id('status').dataset.financialBasis=id('status').dataset.semantic='';
@@ -371,8 +389,20 @@
       rows.push([section,name,moneyCell(value)]);
     return rows.map(r=>[p.period,...r]);
   }
-  function sheetList(){
-    const periods=selectedPeriods(), exceptions=visibleExceptions(), periodSet=new Set(periods.map(p=>p.period));
+  function sheetList(draft=false){
+    const periods=draft?state.periods:selectedPeriods(), exceptions=draft?[...excMap.values()]:visibleExceptions(), periodSet=new Set(periods.map(p=>p.period));
+    const postingLimit='Statement only. No independent GL verification, posting, or Controller approval.';
+    const inputIdentity=typeof getTrustedPdfIdentity==='function'?getTrustedPdfIdentity(original):null;
+    const docKinds=new Set(inputIdentity?.documents.map(d=>d.accountIdentityStatus)??[]);
+    const accountBasis=docKinds.size===1&&docKinds.has('masked-source-token')?
+      'Fidelity account marker compared across the received sources; not independent account ownership verification.':
+      state.sourceKind+'. Account ownership has not been independently verified.';
+    const holdRows=draft?holds.map(x=>{
+      const e=holdException(x);
+      const latest=notes.filter(n=>noteApplies(n,e)).at(-1);
+      return [e.period,e.eventId,e.status,e.fact,e.details.join(' · '),e.proposedTreatment,e.question,e.nextStep,
+        e.evidence.map(evidenceText).join('\n'),latest?.note??null,x.policyVersion,x.version,null,null,null];
+    }):[];
     const sourceByPeriod=new Map(original.controls.map(c=>[c.period,c]));
     const originalCat=new Map(original.events.map(e=>[e.id,e.category]));
     const activity=periods.flatMap(p=>p.events.map(e=>[p.period,e.id,e.date,e.dateStatus,e.sourceDate,e.page,e.sourceRow,e.description,originalCat.get(e.id),e.category,moneyCell(e.amount),moneyCell(e.cash),e.quantity,e.price,sourceByPeriod.get(p.period)?.sourceName,e.rowHash,(e.evidence||[]).map(evidenceText).join('\n'),e.treatment]));
@@ -381,23 +411,37 @@
     const gross=periods.flatMap(p=>Object.entries(p.report.gross||{}).map(([k,v])=>[p.period,k,moneyCell(v)]));
     const sheets=[
       {name:'Review cover',rows:[
-        ['Month-end statement workpaper','Reporting scope or finding'],
+        [draft?'DRAFT — OPEN EVIDENCE HOLDS':'Month-end statement workpaper','Reporting scope or finding'],
         ['Account scope',state.sourceKind],['Currency','USD'],
         ['Periods included',periods.map(p=>p.period).join(', ')],
         ['Source PDFs',periods.map(p=>sourceByPeriod.get(p.period)?.sourceName??'Not established').join(' | ')],
         ['Financial disposition',financial().summary],
+        ...(draft?[
+          ['Release status','DRAFT — OPEN EVIDENCE HOLDS. Final Excel and CSV remain blocked.'],
+          ['Scope of draft','All loaded periods regardless of the on-screen period filter. Statement calculations tie; required evidence is unresolved.'],
+          ['Account evidence',accountBasis],
+          ...(replacementNotice()?[['Replacement not loaded',replacementNotice()]]:[]),
+          ['Action required','Open Required evidence holds, obtain and independently verify each requested record with the accountable reviewer, and retain the basis for disposition. Local notes do not clear holds.'],
+          ['Approval limits',postingLimit]
+        ]:[]),
         ['Required evidence holds, loaded set',holds.length],
         ['Review items in scope',exceptions.length],
-        ['Actions','See Exceptions, Review log and Financial source fields.'],
+        ['Controller decision','Review the evidence and obtain independent support before clearing open items.'],
+        ['Review route','Start at Rollforward for the statement tie; use Exceptions for questions and next actions.'],
+        ['Evidence route','Use Source manifest, Financial source fields, and Statement wording checks for original wording and locators.'],
+        ['Local review record','Review log is a record of notes and classification activity, not sign-off.'],
         ['Independent GL status','Not substantiated by this statement workbook. Optional practice cash comparison is a separate exhibit.'],
-        ['Preparation basis','Exact fixed-point calculations are recorded as values. They are not editable spreadsheet formulas.'],
+        ['Preparation basis','Source values and activity category totals are a fixed-point snapshot. Safe formulas recalculate selected schedule arithmetic; spreadsheet edits do not rerun the source, classification, evidence or approval controls.'],
+        ['Formula boundaries','Formula results carry original validated values for readers without recalculation. Missing or excessive-precision operands retain source text or blanks; no user-entered text becomes a formula.'],
+        ['Prepared by',null],['Reviewed by',null],['Approval reference',null],
+        ['Numeric precision','USD amounts are sortable numbers where Excel can preserve the cents; values beyond its 15-digit precision remain exact text. Source excerpts are literal text.'],
         ['Approval authority','Review only. No authorization to post, change accounting policy, or approve this close.']
       ]},
-      {name:'Rollforward',rows:[['Statement-only workpaper. No GL substantiation, posting or approval.'],[state.sourceKind+'. USD; signed movements. Internal sweeps excluded from external activity.'],[financial().summary],
+      {name:'Rollforward',rows:[[draft?'DRAFT — OPEN EVIDENCE HOLDS. '+postingLimit:'Statement-only workpaper. No GL substantiation, posting or approval.'],[state.sourceKind+'. USD; signed movements. Internal sweeps excluded from external activity.'],[financial().summary+(draft?' Required evidence remains open; see Required evidence holds.':'')],
         ['Period',...fields.map(x=>x[1]),'Cash open','Cash close','Fund open','Fund close','Dividends','Interest','Other account exchanges','Noncash transfers','Internal sweeps (net cash impact)','Reported investment change','Calculated investment change','Investment variance'],
         ...periods.map(p=>[p.period,...fields.map(([key])=>moneyCell(p.report[key])),...['cashOpen','cashClose','fundOpen','fundClose','dividends','interest','exchanges','noncashTransfers','sweeps','reportedInvestment','calculatedInvestment','investmentVariance'].map(x=>moneyCell(p.report[x]))])]},
       {name:'Activity',rows:[['Period','Event ID','Activity date','Date status','Source date','Page','Row','Description','Original category','Current category','Amount USD','Cash effect USD','Quantity','Unit price','Source','Row SHA-256','Source, valuation and settlement evidence','Proposed statement treatment'],...activity]},
-      {name:'Running cash',rows:[['Period','Date','Change USD','Reported balance USD','Calculated balance USD','Variance USD','Page','Source row'],...periods.flatMap(p=>p.core.map(r=>[p.period,r.date,moneyCell(r.change),moneyCell(r.balance??r.reported),moneyCell(r.calculated),moneyCell(r.variance),r.page,r.sourceRow??r.row]))]},
+      {name:'Running cash',rows:[['Period','Date','Change USD','Reported balance USD','Calculated balance USD','Variance USD','Page','Source row','Opening cash input USD'],...periods.flatMap(p=>p.core.map((r,i)=>[p.period,r.date,moneyCell(r.change),moneyCell(r.balance??r.reported),moneyCell(r.calculated),moneyCell(r.variance),r.page,r.sourceRow??r.row,i===0?moneyCell(p.report.cashOpen):null]))]},
       {name:'Daily checks',rows:[['Period','Date','Economic cash USD','Core cash USD','Variance USD'],...periods.flatMap(p=>p.daily.map(r=>[p.period,r.date,moneyCell(r.activity??r.economic??r.calculated??r.activityCash),moneyCell(r.core??r.reported??r.coreCash),moneyCell(r.variance)]))]},
       {name:'Statement controls',rows:[['Period','Group','Supplied control','Reported USD'],...periods.flatMap(controlRows)]},
       {name:'Source manifest',rows:[['Period','Source label','Pages','Source SHA-256','Provenance (as supplied)','Expected event rows','Observed event rows','Count basis','Evidence qualification'],...periods.map(p=>{const c=sourceByPeriod.get(p.period);return [p.period,c.sourceName,c.pages,c.sourceHash,c.controlProvenance,p.completeness.expected,p.completeness.observed,p.source.countBasis,p.source.scope]})]},
@@ -451,12 +495,102 @@
     if(comparisons.length)sheets.splice(5,0,{name:'Control comparison',rows:[['Period','Control','Calculated USD','Reported USD','Variance USD','Basis / limitation'],...comparisons]});
     if(ytd.length)sheets.push({name:'YTD checks',rows:[['Period','Control','Reported month USD','YTD movement USD','Variance USD'],...ytd]});
     if(gross.length)sheets.push({name:'Signed gross detail',rows:[['Period','Movement type','Signed detail USD'],...gross]});
+    if(draft)sheets.splice(2,0,{name:'Required evidence holds',rows:[['Period','Transaction ID','Disposition','Source fact','Why evidence is required','Treatment limit','Question / independent evidence needed','Reviewer next action','Source page / row / wording','Local note (not clearance)','Policy version','Record version','Reviewer / owner','Due date','Independent evidence reference'],...holdRows]});
+    const checksRows=[['Period','Current total opening USD','Prior total closing USD','Total continuity variance USD','Current cash opening USD','Prior cash closing USD','Cash continuity variance USD','Current fund opening USD','Prior fund closing USD','Fund continuity variance USD','Cash activity USD','Calculated cash closing USD','Reported cash closing USD','Cash variance USD','Net internal sweeps USD','Calculated fund closing USD','Reported fund closing USD','Fund variance USD','Continuity basis']];
+    for(const p of periods){
+      const r=p.report, i=state.periods.indexOf(p), prior=state.periods[i-1];
+      const consecutive=prior&&state.controlsPass&&(
+        (Number(p.period.slice(0,4))*12+Number(p.period.slice(5)))-
+        (Number(prior.period.slice(0,4))*12+Number(prior.period.slice(5)))===1
+      );
+      const exactCash=typeof r.calculatedCash==='string'&&typeof r.cashOpen==='string'&&[r.calculatedCash,r.cashOpen].every(v=>/^-?\d+\.\d{2}$/.test(v));
+      const cashActivity=exactCash?BigInt(r.calculatedCash.replace('.',''))-BigInt(r.cashOpen.replace('.','')):null;
+      const absCash=cashActivity===null?null:(cashActivity<0n?-cashActivity:cashActivity).toString().padStart(3,'0');
+      checksRows.push([p.period,moneyCell(r.opening),consecutive?moneyCell(prior.report.closing):null,consecutive?0:null,
+        moneyCell(r.cashOpen),consecutive?moneyCell(prior.report.cashClose):null,consecutive?0:null,
+        moneyCell(r.fundOpen),consecutive?moneyCell(prior.report.fundClose):null,consecutive?0:null,
+        absCash===null?null:moneyCell((cashActivity<0n?'-':'')+absCash.slice(0,-2)+'.'+absCash.slice(-2)),
+        moneyCell(r.calculatedCash),moneyCell(r.cashClose),moneyCell(r.cashVariance),
+        moneyCell(r.sweeps),moneyCell(r.calculatedFund),moneyCell(r.fundClose),moneyCell(r.fundVariance),
+        consecutive?'Compared with adjacent prior loaded statement.':'Prior loaded comparison unavailable; obtain prior statement and authorized close.']);
+    }
+    sheets.splice(draft?3:2,0,{name:'Cash and continuity',rows:checksRows});
+    const latestNote=new Map();
+    for(const n of notes)if(noteApplies(n,excMap.get(n.id)))latestNote.set(n.id,n);
+    const proposedRoles=Object.freeze({
+      'settlement-date':'Brokerage / investment operations',
+      'security-treatment':'Investment accounting',
+      'signed-adjustment':'Treasury / cash operations',
+      'large-account-transfer':'Treasury / investment operations',
+      'large-cash-movement':'Treasury / cash operations',
+      'opening-evidence':'Close owner / investment accounting',
+      'continuity':'Close owner / investment accounting',
+      'classification-evidence':'Accountant preparing the reconciliation',
+      'semantic-hold':'Accountant preparing the reconciliation',
+      'statement-scope':'Controller / close owner',
+      'control failure':'Controller / close owner'
+    });
+    const tracker=exceptions.filter(e=>e.semantic||e.blocking||e.question||e.nextStep).sort((a,b)=>
+      Number(!!b.semantic)-Number(!!a.semantic)||Number(!!b.blocking)-Number(!!a.blocking));
+    const trackerCounts=new Map();
+    for(const e of tracker)trackerCounts.set(e.period,(trackerCounts.get(e.period)??0)+1);
+    sheets.push({name:'Controller overview',rows:[
+      [draft?'Controller overview — DRAFT / required evidence open':'Controller overview — statement review'],
+      ['Use Resolution tracker for next actions; review notes and workbook formulas do not clear controls.'],
+      [financial().summary+' '+postingLimit],
+      ['Period','Opening USD','Signed deposits USD','Signed withdrawals USD','Transfers / exchanges USD','Income USD','Signed fees USD','Valuation change USD','Calculated close USD','Reported close USD','Variance USD','Required evidence holds','Period-specific actions','Disposition'],
+      ...periods.map(p=>[p.period,...['opening','deposits','withdrawals','transfers','income','fees','market','calculated','closing','variance'].map(k=>moneyCell(p.report[k])),
+        holds.filter(h=>h.period===p.period).length,trackerCounts.get(p.period)??0,
+        holds.some(h=>h.period===p.period)?'Evidence open; retain as draft.':'Statement scope only; GL and approval outstanding.'])
+    ]});
+    sheets.push({name:'Resolution tracker',rows:[
+      ['Exception resolution tracker'],
+      ['Role suggestions are not appointments. Confirm an actual assignee, due date, evidence and approval outside this workbook.'],
+      ['Current review state only. An annotation, spreadsheet edit or proposed treatment does not clear a hold.'],
+      ['Period','Exception ID','Issue','Evidence status','Observed fact','Proposed treatment','Clarification / evidence request','Next action','Source evidence','Proposed owner role only','Local note status (not clearance)','Local note / evidence','Actual assignee','Due date','Verified evidence reference','Sign-off / date'],
+      ...tracker.map(e=>{
+        const n=latestNote.get(e.id);
+        return [e.period??'Cross-period',e.id,titleCase(e.kind),e.status,e.fact,e.proposedTreatment,e.question,e.nextStep,
+          (e.evidence??[]).map(evidenceText).join('\n'),proposedRoles[e.kind]??'Controller / close owner to triage',
+          n?disposition[n.disposition]:'No local note recorded',n?.note??null,null,null,null,null];
+      })
+    ]});
+    const narrativeWidths={'Required evidence holds':[13,25,30,64,64,53,67,59,60,51,20,18,23,16,38],Exceptions:[13,24,25,22,65,62,62,50,57,52],
+      'Review log':[31,26,25,37,68],'Controller overview':[17,20,20,20,21,20,18,20,20,20,18,19,19,44],
+      'Resolution tracker':[17,27,26,27,58,50,53,56,56,34,30,48,22,16,38,23],Activity:[13,23,16,15,16,9,9,61,24,24,19,19,17,17,42,65,65,46]};
+    for(const sh of sheets){
+      const cover=sh.name==='Review cover',roll=sh.name==='Rollforward';
+      sh.options={heading:roll||['Controller overview','Resolution tracker'].includes(sh.name)?4:1,filter:!cover,cover,widths:cover?[39,78]:narrativeWidths[sh.name],
+        money:roll?sh.rows[3].map((_,i)=>i).slice(1).filter(i=>!/(?:count|rows|checks)/i.test(sh.rows[3][i])):undefined};
+    }
+    const safeFormulas={
+      'Controller overview':{8:[2,3,4,5,6,7,8],10:[9,-10]},
+      'Rollforward':{8:[2,3,4,5,6,7,8],10:[9,-10],21:[5,7,8],22:[22,-21]},
+      'Cash and continuity':{3:[2,-3],6:[5,-6],9:[8,-9],11:[5,11],13:[12,-13],15:[8,-15],17:[16,-17]},
+      'Daily checks':{4:[3,-4]},
+      'Running cash':{5:[5,-4]},
+      'Control comparison':{4:[3,-4]},
+      'YTD checks':{4:[4,-3]}
+    };
+    for(const sh of sheets){
+      const formulas=safeFormulas[sh.name];if(!formulas)continue;
+      sh.options.formulas={};
+      for(let r=sh.options.heading;r<sh.rows.length;r++)
+        for(const [target,refs] of Object.entries(formulas))
+          sh.options.formulas[r+':'+target]=refs.map(c=>[r,Math.abs(c)-1,Math.sign(c)]);
+      if(sh.name==='Running cash')for(let r=1;r<sh.rows.length;r++){
+        const first=sh.rows[r-1]?.[0]!==sh.rows[r][0];
+        sh.options.formulas[r+':4']=[[r,2,1],first?[r,8,1]:[r-1,4,1]];
+      }
+    }
     return sheets;
   }
   function memoSections(){
     const f=financial(),tied=f.status==='pass';
     const periods=selectedPeriods(), ex=visibleExceptions();
-    const lines=periods.map(p=>p.period+': reported USD '+fmt(p.report.closing)+'; calculated USD '+fmt(p.report.calculated)+'; variance USD '+fmt(p.report.variance)+'.');
+    const showUsd=value=>fmt(value).replace(/\B(?=(?:\d{3})+\.)/g,',');
+    const closeTable={headers:['Month','Reported (USD)','Calculated (USD)','Variance (USD)'],
+      rows:periods.map(p=>[p.period,showUsd(p.report.closing),showUsd(p.report.calculated),showUsd(p.report.variance)])};
     const priority=['control failure','statement-control','validation-not-cleared','incomplete-activity','continuity','settlement-date','signed-adjustment','security-treatment','large-account-transfer','large-cash-movement','opening-evidence','classification-evidence'];
     const rank=e=>{const i=priority.indexOf(e.kind);return i<0?priority.length:i};
     const substantial=ex.filter(e=>!e.semantic&&(e.period!=null||e.kind==='control failure')).sort((a,b)=>rank(a)-rank(b));
@@ -471,7 +605,7 @@
     const observations=observationRows(periods).filter(x=>x.state==='unreported'||x.state==='absent'||
       x.state==='reported-zero'&&x.column==='year-to-date'&&!x.established);
     const attempt=pdfAttempt(), notice=replacementNotice();
-    const sections=[{title:'Decision needed',lines:[decision,...(tied?[f.summary]:[]),state.sourceKind+'.','Source set: '+periods.length+' displayed month(s) of '+state.periods.length+' loaded; confirm expected dates and account separately.',...lines]},
+    const sections=[{title:'Decision needed',lines:[decision,...(tied?[f.summary]:[]),state.sourceKind+'.','Source set: '+periods.length+' displayed month(s) of '+state.periods.length+' loaded; confirm expected dates and account separately.','Results cover the statement only. Review is not approval.'],table:closeTable},
       ...(notice?[{title:'Replacement not loaded',lines:[notice,...(attempt.financialDisposition?.status==='hold'?attempt.financialDisposition.issues:[])]}]:[]),
       ...(f.issues.length?[{title:'Unresolved financial controls',lines:f.issues}]:[]),
       ...(holds.length?[{title:'Required evidence holds · all loaded months',lines:[
@@ -481,26 +615,109 @@
           ...notes.filter(n=>noteApplies(n,e)).slice(-1).map(n=>'Local note (not clearance): '+n.note)
         ];})
       ]}]:[]),
-      ...(supplemental.length?[{title:'Supplemental statement checks',lines:[
+      {title:'What drove movement',lines:analysisLines},
+      {title:'Unusual activity and exceptions',lines:[substantial.length?substantial.length+' flagged evidence or control item(s); '+highlights.length+' highlighted below. Detailed rows and annotations are in the workpaper when controls allow export.':'No transaction-level anomalies highlighted by these rules. This does not replace review.']},
+      ...highlights.map(e=>({title:(e.period||'Cross-period')+' · '+titleCase(e.kind),lines:[e.fact,e.inference?'Inference: '+e.inference:'',e.proposedTreatment?'Proposed treatment: '+e.proposedTreatment:'',e.question?'Ask: '+e.question:'', e.nextStep?'Next: '+e.nextStep:'', ...(e.evidence||[]).filter(v=>v.page!=null).slice(0,3).map(v=>'Source: '+v.source+' · page '+v.page+(v.row==null?'':', row '+v.row)+'.'),...(notes.filter(n=>noteApplies(n,e)).slice(-1).map(n=>'Local note ('+disposition[n.disposition]+'): '+n.note))].filter(Boolean)})),
+      {title:'Open close requirements',lines:[...ex.filter(e=>e.period==null&&e.kind!=='control failure').slice(0,12).map(e=>[e.fact,e.question,e.nextStep].filter(Boolean).join(' ')),'Custodian year-to-date tax totals are source-reported only, not cash or GL validation. Obtain the custodian tax breakdown before tying them to posted activity.','Obtain authorized GL, prior-close and supporting evidence where applicable. No client policy, GL, journal posting, or approval is represented.']},
+      ...(supplemental.length?[{title:'Evidence appendix · supplemental statement checks',appendix:true,lines:[
         'These are comparisons within the loaded statement, not independent validation or approval.',
         ...supplemental.map(x=>x.period+' · '+controlLabel(x)+' · reported '+valueWithUnit(x.observed,x.unit)+
           ' · expected '+valueWithUnit(x.expected,x.unit)+' · '+verificationLabel(x.disposition)+(x.mode?' · '+modeLabel(x.mode):'')+
           ' · '+sourceLocation(x)+' · source text “'+x.excerpt+'”.')
       ]}]:[]),
-      ...(observations.length?[{title:'Missing figures and expressly stated historical zeros',lines:[
+      ...(observations.length?[{title:'Evidence appendix · missing figures and expressly stated historical zeros',appendix:true,lines:[
         'A dash does not state zero. Values established from other statement evidence are not independently verified ledger amounts.',
         ...observations.map(x=>x.period+' · '+x.field+' · '+observationColumn(x.column)+': '+observationLabel(x.state)+
           (x.sourceValue===null?'':'; printed '+x.sourceValue+' USD')+
           (x.established?'; '+observationBasis(x.established)+' ('+x.established.value+' USD)':'')+
           (x.locations.length?' · '+x.locations.map(loc=>locText(x,loc)+' “'+loc.raw+'”').join('; '):'')+'.')
-      ]}]:[]),
-      {title:'What drove movement',lines:analysisLines},
-      {title:'Unusual activity and exceptions',lines:[substantial.length?substantial.length+' flagged evidence or control item(s); '+highlights.length+' highlighted below. Detailed rows and annotations are in the workpaper when controls allow export.':'No transaction-level anomalies highlighted by these rules. This does not replace review.']},
-      ...highlights.map(e=>({title:(e.period||'Cross-period')+' · '+titleCase(e.kind),lines:[e.fact,e.inference?'Inference: '+e.inference:'',e.proposedTreatment?'Proposed treatment: '+e.proposedTreatment:'',e.question?'Ask: '+e.question:'', e.nextStep?'Next: '+e.nextStep:'', ...(e.evidence||[]).filter(v=>v.page!=null).slice(0,3).map(v=>'Source: '+v.source+' · page '+v.page+(v.row==null?'':', row '+v.row)+'.'),...(notes.filter(n=>noteApplies(n,e)).slice(-1).map(n=>'Local note ('+disposition[n.disposition]+'): '+n.note))].filter(Boolean)})),
-      {title:'Open close requirements',lines:[...ex.filter(e=>e.period==null&&e.kind!=='control failure').slice(0,12).map(e=>[e.fact,e.question,e.nextStep].filter(Boolean).join(' ')),'Custodian year-to-date tax totals are source-reported only, not cash or GL validation. Obtain the custodian tax breakdown before tying them to posted activity.','Obtain authorized GL, prior-close and supporting evidence where applicable. No client policy, GL, journal posting, or approval is represented.']}
+      ]}]:[])
     ];
     return sections;
   }
+  function controllerBriefSections(){
+    const f=financial(), periods=state.periods, shown=periods.slice(-12);
+    const display=value=>fmt(value).replace(/\B(?=(?:\d{3})+\.)/g,',');
+    const ranked=[
+      'control failure','statement-control','validation-not-cleared','incomplete-activity','continuity',
+      'settlement-date','signed-adjustment','security-treatment','large-account-transfer','large-cash-movement','opening-evidence'
+    ];
+    const queue=[...excMap.values()];
+    const highlights=ranked.map(kind=>queue.find(e=>!e.semantic&&e.kind===kind)).filter(Boolean).slice(0,4);
+    const statementStatus=f.status!=='pass'?f.summary+' Do not release as a validated workbook.':
+      holds.length?'Statement controls tie. '+holds.length+' required evidence hold(s) remain open; final Excel and CSV are blocked.':
+      evidenceReady?'Statement controls tie; independent GL reconciliation and Controller approval remain outstanding.':
+      'Statement controls tie, but evidence assessment is unavailable. Final Excel and CSV are blocked.';
+    const first=periods[0].period,last=periods.at(-1).period;
+    const setLabel=first===last?first:first+' through '+last;
+    const actionWording={
+      'settlement-date':'Request the unredacted trade or settlement confirmation; keep the original and inferred dates separate.',
+      'signed-adjustment':'Match the original and opposite-signed cash movements by independent payment or custody reference before recognizing a reversal.',
+      'security-treatment':'Obtain trade confirmation and carrying-value evidence before determining the GL treatment.',
+      'large-account-transfer':'Request the other account statement and match the transfer reference and ownership.',
+      'large-cash-movement':'Obtain the wire confirmation and authorization and match the signed amount.',
+      'opening-evidence':'Obtain the preceding statement and approved close; independently tie opening positions before clearance.'
+    };
+    return [
+      {title:'1 · Close disposition and scope',lines:[statementStatus,state.sourceKind+'. Loaded statement periods: '+setLabel+'. USD.',
+        ...(replacementNotice()?[replacementNotice()]:[]),
+        'This brief covers all loaded periods; it does not establish the expected population or independently verify account ownership.',
+        ...(shown.length<periods.length?['The table shows the latest '+shown.length+' of '+periods.length+' periods. See the detailed workpaper or full memo for all periods.']:[])],
+       table:{headers:['Month','Opening (USD)','Reported close (USD)','Calculated close (USD)','Variance (USD)'],
+         rows:shown.map(p=>[p.period,...['opening','closing','calculated','variance'].map(key=>display(p.report[key]))])}},
+      {title:'2 · Priority review items',pageBreak:true,lines:[
+        'This page shows '+highlights.length+' representative review item(s), not the full control or exception list. See the full review memo and workpaper evidence for details.',
+        ...(holds.length?['The '+holds.length+' required evidence hold(s) are separately enumerated in the detailed review memo and, if available, the draft workbook.']:[])]},
+      ...highlights.map(e=>{
+        const v=(e.evidence??[]).find(x=>x.page!=null);
+        return {title:[e.period||'Cross-period',titleCase(e.kind)].join(' · '),lines:[
+          e.fact,
+          ...(v?['Statement locator: page '+v.page+(v.row==null?'':', row '+v.row)+'.']:[]),
+          'Next action: '+(actionWording[e.kind]??e.nextStep??e.question??'Inspect the full review memo and resolve the control before release.')
+        ].filter(Boolean)};
+      }),
+      {title:'3 · Controller handoff',pageBreak:true,lines:[
+        'Confirm the account, expected period population and authorized prior close. Match opening positions to retained evidence.',
+        'Have the accountable reviewer close unresolved evidence requests against independent source material. A local note does not clear a required hold.',
+        'Obtain an independently sourced GL export, approved chart-of-accounts mapping, and custody or bank records. Reconcile the GL outside this statement-only analysis.',
+        'Treat custodial year-to-date tax figures as source-reported only; obtain the tax breakdown before tying them to posted activity.',
+        'Retain the original statements, full review memo, workpaper and review log in the authorized close file. Document exceptions, accounting policy and approvals separately.',
+        'No journal entry, posting authority, independent GL verification, or Controller approval is represented.'
+      ]}
+    ];
+  }
+  function closeguardControllerPdfModel(){
+    if(!state||!['fidelity-pdf','synthetic-pdf'].includes(directPdfQualification.get(original)))return null;
+    const f=financial(), sections=controllerBriefSections(), periods=state.periods;
+    const freeze=value=>{
+      if(value&&typeof value==='object'){for(const v of Object.values(value))freeze(v);Object.freeze(value);}
+      return value;
+    };
+    const types=['control failure','statement-control','validation-not-cleared','incomplete-activity','continuity','settlement-date','signed-adjustment','security-treatment','large-account-transfer','large-cash-movement','opening-evidence'];
+    const queue=[...excMap.values()], highlights=types.map(kind=>queue.find(e=>!e.semantic&&e.kind===kind)).filter(Boolean).slice(0,4);
+    const periodSummary=periods[0].period+' to '+periods.at(-1).period;
+    return freeze({
+      sourceFingerprint:(typeof getTrustedPdfIdentity==='function'?getTrustedPdfIdentity(original)?.documents??[]:[]).map(d=>d.documentSha256).join(':'),
+      title:'Brokerage close | Controller review memorandum',
+      subtitle:'Statement reconciliation and exception disposition',
+      draft:!finalAllowed(),scope:state.sourceKind+'. USD. Loaded period range: '+periodSummary+(replacementNotice()?'. '+replacementNotice():''),
+      decision:sections[0].lines[0],
+      periods:periods.map(p=>Object.fromEntries([['period',p.period],...['opening','deposits','withdrawals','income','transfers','fees','market','closing','calculated','variance'].map(k=>[k,p.report[k]??null])])),
+      drivers:periods.map(p=>p.period+' — reported income '+fmt(p.report.income)+' USD; signed fees '+fmt(p.report.fees)+' USD; position-value movement '+fmt(p.report.market)+' USD.'),
+      issues:highlights.map((e,i)=>{
+        const loc=(e.evidence??[]).find(v=>v.page!=null);
+        return {title:[e.period||'Cross-period',titleCase(e.kind)].join(' · '),sourceFact:e.fact??'',treatment:e.proposedTreatment??'',
+          evidenceNeeded:e.question??e.nextStep??'',source:loc?'Statement p. '+loc.page+(loc.row!=null?', row '+loc.row:''):'Review full memo for sources.',priority:i+1};
+      }),
+      validation:[{label:'Statement controls',status:f.status==='pass'?'Tied to supplied statements':'Not cleared'},
+        {label:'Required evidence',status:!evidenceReady?'Unavailable':holds.length?'Open':'No required holds in loaded set',detail:String(holds.length)+' open hold(s)'},
+        {label:'Independent GL and Controller approval',status:'Not established'}],
+      actions:sections.at(-1).lines.slice(0,-1),
+      outstanding:[sections[1].lines[0],...(holds.length?[holds.length+' required holds remain unresolved. See full review memo and draft workbook for action-by-action details.']:[])],
+      limitation:sections.at(-1).lines.at(-1)
+    });
+  }
+  Object.defineProperty(window,'closeguardControllerPdfModel',{value:closeguardControllerPdfModel,writable:false,configurable:false});
   function validateNotes(imported){
     if(!sourceDigest||!imported||imported.format!==format||imported.sourceDigest!==sourceDigest||!Array.isArray(imported.notes)||imported.notes.length>maxNotes)
       throw Error('The exception log does not match this exact statement dataset.');
@@ -550,6 +767,9 @@
   id('workpaper').onclick=()=>{if(finalAllowed())try{
     save('closeguard-statement-workpaper-'+fileScope()+'.xlsx',api.workbook(sheetList()),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   }catch(_){text('message','Workpaper export failed. The original Studio exports remain available.')}};
+  draftHoldsButton.onclick=()=>{if(draftHoldsAllowed())try{
+    save('closeguard-DRAFT-HOLDS-all-loaded-months.xlsx',api.workbook(sheetList(true)),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  }catch(_){text('message','Draft workpaper export failed. Final exports are still blocked; the draft memo and review backup remain available.')}};
   function semanticBundle(){
     return {format:'closeguard-statement-semantics-v1',scope:'Computed review records; never authority or hold clearance on re-import.',
       financialStatus:financial().status==='pass'?'tied':financial().status,evidenceStatus:!evidenceReady?'unavailable':holds.length?'mandatory-review':'supported-statement-activity',
@@ -578,6 +798,11 @@
     save(backup.replayable?'closeguard-review-v2.json':'closeguard-review-v2-archive-only.json',backup.text,'application/json');
     if(!backup.replayable)text('message','The backup was saved for archive only: it exceeds the 5 MB replay limit. Retain the original PDFs.');
     else if(backup.sidecarOmitted)text('message','The backup can be reopened, but supplemental PDF evidence was left out to meet the replay limit. Retain the memo and original PDFs.');
+  };
+  briefButton.onclick=()=>{
+    if(!state||!['fidelity-pdf','synthetic-pdf'].includes(directPdfQualification.get(original)))return;
+    save((finalAllowed()?'closeguard-controller-brief-':'closeguard-DRAFT-controller-brief-')+'all-loaded-months.html',
+      api.documentHtml(finalAllowed()?'Brokerage close · Controller brief':'Brokerage close · DRAFT Controller brief',controllerBriefSections()),'text/html;charset=utf-8');
   };
   id('memo').onclick=()=>{if(state)save((finalAllowed()?'closeguard-review-memo-':'closeguard-draft-review-memo-')+fileScope()+'.html',
     api.documentHtml(finalAllowed()?'Brokerage close · review memo':'Brokerage close · DRAFT review memo',memoSections()),'text/html;charset=utf-8')};
