@@ -1,0 +1,34 @@
+/* Experience Engineering 0.2.0 · namespaced CSS custom properties. */
+[data-ec-workspace] {
+  color-scheme: light;
+  --ec-bg: #f6f7f9;
+  --ec-surface: #fff;
+  --ec-text: #162032;
+  --ec-muted: #495a70;
+  --ec-border: #d9e1e9;
+  --ec-accent: #2349ad;
+  --ec-accent-soft: #edf2ff;
+  --ec-focus: #263db4;
+  --ec-hold: #793604;
+  --ec-hold-bg: #fff1df;
+  --ec-good: #1c614d;
+  --ec-good-bg: #e4f6f0;
+  --ec-neutral: #4a5365;
+  --ec-neutral-bg: #ecf0f4;
+  --ec-error: #922332;
+  --ec-error-bg: #fdebef;
+  --ec-space-1: 4px;
+  --ec-space-2: 8px;
+  --ec-space-3: 12px;
+  --ec-space-4: 16px;
+  --ec-space-6: 24px;
+  --ec-space-8: 32px;
+  --ec-radius: 6px;
+  --ec-radius-lg: 10px;
+  --ec-target: 36px;
+  --ec-font: Inter, ui-sans-serif, system-ui, sans-serif;
+  --ec-mono: ui-monospace, monospace;
+}
+@media (max-width: 48rem), (pointer: coarse) {
+  [data-ec-workspace] { --ec-target: 44px; }
+}

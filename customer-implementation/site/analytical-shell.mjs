@@ -10,16 +10,20 @@ if(shell){
  const head=shell.querySelector('.cg-overview-head'), nav=shell.querySelector('.cg-steps'), status=q('cg-flow-status');
  for(const x of shell.closest('main').querySelectorAll(':scope > p'))x.hidden=true;
  const work=make('div','','cw-work'), rail=section('Workspace navigation'), primary=make('div','','cw-primary');
+ shell.dataset.ecWorkspace='closeguard';
+ head.prepend(make('p','Month-end workspace','cg-experience-kicker'));
  rail.classList.add('cw-rail');
  const scope=make('p','','cw-scope');rail.append(nav,scope);
  const primaryNodes=[q('cg-practice-start'),...shell.querySelectorAll('.cg-stage'),q('cg-advanced')];
  shell.insertBefore(work,primaryNodes[0]);work.append(rail,primary);primary.append(...primaryNodes);
  head.append(status);head.append(shell.querySelector('.cg-scope'));
  const review=q('cg-panel-review'), resolve=q('cg-panel-resolve'), exportAction=q('cg-export-action'), exportPane=q('cg-panel-export');
+ review.querySelector('h2').textContent='Prepare the close';
  const preparePanels={statement:section('Statement summary'),activity:section('Transaction workspace'),checks:section('Financial evidence'),ledger:section('Synthetic ledger comparison')};
  const prepareButtons=make('nav','','cw-subnav');prepareButtons.setAttribute('aria-label','Preparation views');
  const focusTitles={}, choices=[];
  function selectView(key,focus=false){
+  brief.dataset.view=key;
   for(const [k,p] of Object.entries(preparePanels))p.hidden=k!==key;
   for(const b of choices)b.setAttribute('aria-pressed',String(b.dataset.view===key));
   if(focus)focusTitles[key]?.focus();
@@ -28,12 +32,33 @@ if(shell){
   const p=preparePanels[id],h=make('h3',label,'cw-pane-title');h.tabIndex=-1;p.append(h);focusTitles[id]=h;
   const b=button(label,()=>selectView(id,true));b.dataset.view=id;choices.push(b);prepareButtons.append(b);
  }
+ const brief=section('Prepared close briefing');brief.id='cg-experience-brief';brief.classList.add('cg-experience-brief');
+ const briefHead=make('div','','cg-experience-head');
+ const briefScope=make('p','','cg-experience-scope'),briefTitle=make('h3','Close briefing','cg-experience-title');
+ briefHead.append(briefTitle,briefScope);
+ const briefGrid=make('div','','cg-experience-grid');
+ const priorityArea=section('Priority review queue');priorityArea.classList.add('cg-experience-queue');
  const priority=section('Next required review');priority.classList.add('cw-next-required');priority.hidden=true;
- const priorityWords=make('div'),priorityTitle=make('h3','Next required review'),priorityItem=make('strong'),priorityDetail=make('p');
- priorityWords.append(priorityTitle,priorityItem,priorityDetail);
+ const priorityWords=make('div'),priorityTitle=make('h4','Next required review'),priorityItem=make('strong'),priorityDetail=make('p'),prioritySource=make('p','','cg-experience-locator');
+ priorityWords.append(priorityTitle,priorityItem,priorityDetail,prioritySource);
  const priorityOpen=button('Review evidence',()=>{const item=requiredQueueButtons()[0];if(item)activateQueueItem(item,priorityOpen);});
+ priorityOpen.id='cg-experience-review';
  priority.append(priorityWords,priorityOpen);
- review.querySelector('h2').after(priority,prepareButtons,...Object.values(preparePanels));
+ const noPriority=make('p','','cg-experience-empty');
+ priorityArea.append(priority,noPriority);
+ const readiness=section('Close readiness');readiness.classList.add('cg-experience-readiness');
+ readiness.append(make('h4','Close readiness'));
+ const shortcuts=make('div','','cg-experience-shortcuts');shortcuts.setAttribute('role','group');shortcuts.setAttribute('aria-label','Prepared close actions');
+ const cash=button('Inspect cash comparison',()=>{closeContext(false);selectView('ledger',true);});cash.id='cg-experience-cash';
+ const delivery=button('Delivery options',()=>{closeContext(false);q('cg-step-export').click();});delivery.id='cg-experience-deliver';
+ const periods=button('Statement periods',()=>{
+  closeContext(false);selectView('statement');
+  const target=q('cg-close-period');(target?.getClientRects().length?target:focusTitles.statement).focus();
+ });periods.id='cg-experience-periods';
+ shortcuts.append(periods,cash,delivery);
+ briefGrid.append(priorityArea,readiness);
+ brief.append(briefHead,briefGrid,shortcuts);
+ review.querySelector('h2').after(brief,prepareButtons,...Object.values(preparePanels));
  preparePanels.statement.append(q('cg-period-brief'),q('cg-review-content'));
  const activity=q('cg-activity-details'), financial=q('cg-financial-details'), ledger=q('cg-ledger-section');
  activity.open=financial.open=ledger.open=true;
@@ -217,10 +242,17 @@ if(shell){
  const resolveJump=button('Review outstanding evidence',()=>{const item=requiredQueueButtons()[0];if(item)activateQueueItem(item,resolveJump);else q('cg-step-resolve').click();});resolveJump.className='cw-review-jump';
  exportAction.after(resolveJump);
  const controlsAtGlance=make('dl','','cw-states');controlsAtGlance.setAttribute('aria-label','Statement control and authority status');
- const quick=make('div','','cw-quick');
- const goEvidence=button('Open exception queue',()=>q('cg-step-resolve').click());
- const goExport=button('Open downloads',()=>q('cg-step-export').click());
- quick.append(goEvidence,goExport);q('cg-period-brief').after(controlsAtGlance,quick);
+ readiness.append(controlsAtGlance);
+ const goEvidence=button('Open exception queue',()=>{closeContext(false);q('cg-step-resolve').click();});
+ goEvidence.id='cg-experience-queue';shortcuts.prepend(goEvidence);
+ readiness.append(make('p','Comparison and review cannot approve the close or authorize posting.','cg-experience-authority'));
+ const ledgerStatus=q('cg-ledger-review-status'),ledgerDownload=q('cg-ledger-review-download');
+ function asLedgerState(){
+  if(ledgerDownload?.disabled===false)
+   return ledgerStatus?.dataset.state==='good'?'No differences in supplied records':'Comparison needs review';
+  if(ledgerStatus?.dataset.state==='working')return 'Preparing local comparison';
+  return 'Not compared';
+ }
  function update(){
   const has=Boolean(original&&result), close=q('cg-close-status').dataset;
   shell.dataset.loaded=String(has);
@@ -228,13 +260,17 @@ if(shell){
   const label=controls.length?(controls.length===1?controls[0].period:controls[0].period+'–'+controls.at(-1).period):'No statement loaded';
   const text=label+(controls.length?' · USD':'');
   if(scope.textContent!==text)scope.textContent=text;
+  const shown=q('cg-close-period').value;
+  const scopeLabel=shown&&shown!=='all'?shown+' selected · '+text:text;
+  if(briefScope.textContent!==scopeLabel)briefScope.textContent=scopeLabel;
+  brief.dataset.holds=close.semantic??'unknown';
   const count=Number(close.holds)||0;
   const ready=!q('cg-close-workpaper').disabled;
   const tiles=[
    ['Statement controls',({tied:'Tied to supplied figures',blocked:'Difference found',unverified:'Source not qualified',unavailable:'Check unavailable'})[close.financial]??'Not checked'],
    ['Required support',close.semantic==='held'?count+' open '+(count===1?'hold':'holds'):close.semantic==='ready'?'No required holds identified':'Not established'],
-   ['Statement workpaper',ready?'Final package available':has?'Draft only':'Not available'],
-   ['Ledger / approval','Not verified in this workpaper']
+   ['Statement workpaper',ready?'Validated statement package':q('cg-close-draft-workpaper')?.disabled===false?'Draft only':'Not available'],
+   ['Separate ledger',asLedgerState()]
   ];
   const key=JSON.stringify(tiles);
   if(controlsAtGlance.dataset.key!==key){
@@ -244,10 +280,25 @@ if(shell){
   goEvidence.textContent=count?'See all '+count+' required hold'+(count===1?'':'s'):'Open exception queue';
   const first=requiredQueueButtons()[0];
   priority.hidden=!has||!first;
+  noPriority.hidden=!!first;
   if(first){
-   priorityTitle.textContent=count?'Required evidence · '+count+' open':'Required evidence';
+   priorityTitle.textContent=count?'Next required evidence · '+count+' open':'Next required evidence';
    priorityItem.textContent=first.querySelector('strong')?.textContent??'Inspect the first required item';
-   priorityDetail.textContent=first.querySelector('small')?.textContent??'Open the existing evidence record.';
+   const summary=first.querySelector('small')?.textContent;
+   const parts=summary?.split(' · ')??[];
+   const start=parts.findIndex(part=>/^(Request|Obtain|Confirm|Compare|Review|Check|Trace|Reconcile)\b/i.test(part));
+   const request=start<0?null:parts.slice(start).join(' · ');
+   priorityDetail.textContent=request??summary??'Open the existing evidence record.';
+   const active=first.dataset.exceptionId;
+   const record=active?.startsWith('semantic-hold:')?
+    original?.events?.find(row=>'semantic-hold:'+row.period+':'+row.id===active):null;
+   const hasLocation=record&&getTrustedPdfContext(original,record.id)&&Number.isSafeInteger(record.page)&&record.page>0&&Number.isSafeInteger(record.sourceRow)&&record.sourceRow>0;
+   prioritySource.textContent=hasLocation?record.period+' · PDF page '+record.page+' · row '+record.sourceRow:'Source location in evidence review';
+   prioritySource.dataset.locator=hasLocation?'source':'review';
+  }else{
+   noPriority.textContent=close.semantic==='ready'?'No required holds in the current statement review. See financial checks for the recorded scope.':
+    count?'No priority row shown in this period view. Open the exception queue or change the displayed statement period.':
+    'A prioritized review item is unavailable. Check statement intake and its validation scope.';
   }
   resolveJump.hidden=q('cg-close-workpaper').disabled===false;
   if(!has)selectView('statement');
@@ -256,6 +307,10 @@ if(shell){
  }
  new MutationObserver(update).observe(q('cg-close-status'),{attributes:true,childList:true,subtree:true,attributeFilter:['data-financial','data-holds','data-semantic']});
  new MutationObserver(update).observe(queue,{childList:true,subtree:true});
+ for(const node of [ledgerStatus,ledgerDownload,q('cg-export-content')])
+  if(node)new MutationObserver(update).observe(node,{attributes:true,childList:true,subtree:true,
+    attributeFilter:['disabled','data-state','hidden']});
+ q('cg-close-period').addEventListener('change',update);
  // New intake resets the view but not the controller; independent ledger is still optional.
  document.addEventListener('closeguard-pdf-admitted',()=>{closeContext(false);selectView('statement');update();});
  selectView('statement');update();shell.classList.add('cg-analytical');
