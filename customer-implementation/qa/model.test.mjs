@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {SCHEMA,FIXTURES,initialState,validateState,profile,applyChange,intentFor,nextPeriod} from '../site/customer-sop-model.mjs';
+import {SCHEMA,FIXTURES,initialState,validateState,restoreState,sameDraft,profile,applyChange,intentFor,nextPeriod} from '../site/customer-sop-model.mjs';
 const docs=(...periods)=>periods.map(period=>({period,sha256:FIXTURES[period]}));
 const observed=(...periods)=>({documents:docs(...periods),statement:'ties-to-source',holds:3});
 const first=()=>initialState();
@@ -29,3 +29,55 @@ test('backup lineage cannot be moved into another organization',()=>{const r=rec
 test('known months only; new format requires implementation qualification',()=>{assert.equal(nextPeriod('2041-04'),'2041-05');for(const x of ['2041-05','2034-05','2041-00',null])assert.equal(nextPeriod(x),null);});
 
 test('standalone and repeat lineage cannot alias the same period and revision',()=>{const original=record(first(),'alder','2041-02'),january=record(original.next,'alder');assert.throws(()=>record(january.next,'alder','2041-02',january.receipt.key),/different run lineage/);assert.equal(january.next.orgs.alder.receipts[0].continuedFrom,null);const continuation=record(record(first(),'alder').next,'alder','2041-02','1:2041-01');assert.throws(()=>record(continuation.next,'alder','2041-02'),/different run lineage/);});
+
+test('same-content replacement never reuses a consumed draft identity',()=>{
+ for(const org of ['alder','cove']){
+  const old=draft(first(),org), snapshot=structuredClone(old.orgs[org].draft);
+  const cleared=applyChange(old,{kind:'discard',org,revision:snapshot}).next;
+  const replacement=draft(cleared,org), current=JSON.parse(JSON.stringify(replacement)).orgs[org].draft;
+  assert.equal(current.version,snapshot.version);assert.equal(current.owner,snapshot.owner);
+  assert.notEqual(current.draftId,snapshot.draftId);assert.ok(!sameDraft(current,snapshot));
+  assert.equal(current.draftId.split(':')[0],org);
+  assert.equal(Number(current.draftId.split(':')[1]),replacement.epoch);
+  for(const kind of ['approve','discard'])
+   assert.throws(()=>applyChange(replacement,{kind,org,revision:snapshot}),/draft changed/);
+  assert.deepEqual(approve(replacement,org).orgs[org].profiles.at(-1),
+   {version:current.version,owner:current.owner});
+ }
+});
+test('draft identity differs across reset histories and does not accept altered content',()=>{
+ const left=draft(first()),right=draft(first());
+ const a=left.orgs.alder.draft,b=right.orgs.alder.draft;
+ assert.notEqual(a.draftId,b.draftId);
+ assert.throws(()=>applyChange(right,{kind:'approve',org:'alder',revision:a}),/draft changed/);
+ assert.throws(()=>applyChange(right,{kind:'approve',org:'alder',revision:{...b,owner:'treasury'}}),/draft changed/);
+});
+test('old pending draft fails closed without deleting approved history or a current other-organization draft',()=>{
+ const run=record(approve(draft(first())),'alder').next;
+ const v3=draft(draft(run,'alder','treasury'),'cove');
+ const legacy=structuredClone(v3), old=legacy.orgs.alder.draft;
+ delete old.draftId;
+ assert.throws(()=>validateState(legacy),/unreadable/);
+ const migrated=restoreState(legacy);
+ assert.deepEqual(migrated.dropped,['alder']);
+ assert.equal(migrated.state.orgs.alder.draft,null);
+ assert.deepEqual(migrated.state.orgs.alder.receipts,run.orgs.alder.receipts);
+ assert.deepEqual(migrated.state.orgs.alder.profiles,run.orgs.alder.profiles);
+ assert.deepEqual(migrated.state.orgs.cove,v3.orgs.cove);
+ assert.deepEqual(legacy.orgs.alder.draft,{version:3,owner:'treasury'});
+ const newDraft=draft(migrated.state,'alder','treasury');
+ assert.throws(()=>applyChange(newDraft,{kind:'approve',org:'alder',revision:old}),/draft changed/);
+});
+test('migration cannot sanitize corrupt history or malformed/foreign draft identity',()=>{
+ const saved=record(draft(first()),'alder').next;
+ const legacy=structuredClone(saved);
+ delete legacy.orgs.alder.draft.draftId;
+ legacy.orgs.alder.receipts[0].statement='approved';
+ assert.throws(()=>restoreState(legacy),/inconsistent/);
+ const foreign=structuredClone(saved);
+ foreign.orgs.alder.draft.draftId=foreign.orgs.alder.draft.draftId.replace(/^alder:/,'cove:');
+ assert.throws(()=>restoreState(foreign),/unreadable/);
+ const missing=structuredClone(saved);
+ missing.orgs.alder.draft.draftId=null;
+ assert.throws(()=>restoreState(missing),/unreadable/);
+});

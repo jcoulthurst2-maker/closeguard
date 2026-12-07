@@ -1,13 +1,14 @@
-import {SCHEMA,ORGANIZATIONS,ROUTES,FIXTURES,BOUNDARY,initialState,validateState,profile,applyChange,intentFor,nextPeriod} from './customer-sop-model.mjs';
+import {SCHEMA,ORGANIZATIONS,ROUTES,FIXTURES,BOUNDARY,initialState,restoreState,sameDraft,profile,applyChange,intentFor,nextPeriod} from './customer-sop-model.mjs';
 const by=id=>document.getElementById(id), root=by('cg-sop-root'), storageKey='closeguard:'+SCHEMA;
 let org='alder', armed=null, active=null, started=null;
 const ensure=message=>{throw Error(message);};
-const state=()=>{
+const readState=()=>{
  const raw=localStorage.getItem(storageKey);
- if(raw===null)return initialState();
+ if(raw===null)return {state:initialState(),dropped:[]};
  if(raw.length>800000)return ensure('Saved practice runs exceed the local recovery limit. Continue without an SOP.');
- return validateState(JSON.parse(raw));
+ return restoreState(JSON.parse(raw));
 };
+const state=()=>readState().state;
 async function save(command,guard=()=>true){
  if(!navigator.locks)return ensure('This browser cannot safely save practice SOP updates. The regular statement workflow remains available.');
  return navigator.locks.request(storageKey,()=>{ // Scope changes and receipts to the exact saved version.
@@ -92,8 +93,9 @@ function refreshContext(){
 }
 function refresh(){
  try{
-  const s=state(), rec=s.orgs[org], p=profile(s,org);
-  by('cg-sop-version').textContent='Approved for practice: Brokerage close v'+p.version+' · Evidence follow-up: '+ROUTES[p.owner]+'.';
+  const {state:s,dropped}=readState(), rec=s.orgs[org], p=profile(s,org);
+  by('cg-sop-version').textContent='Approved for practice: Brokerage close v'+p.version+' · Evidence follow-up: '+ROUTES[p.owner]+'.'+
+   (dropped.includes(org)?' An older unapproved draft cannot be confirmed. Save a new draft to review this change.':'');
   by('cg-sop-confirm').hidden=!rec.draft;
   by('cg-sop-draft').textContent=rec.draft?'Draft v'+rec.draft.version+' changes evidence follow-up to '+ROUTES[rec.draft.owner]+'. Existing runs retain their prior procedure.':'';
   if(rec.draft){owner.value=rec.draft.owner;}
@@ -111,6 +113,7 @@ function refresh(){
  }catch{
   by('cg-sop-version').textContent='Saved practice procedure unavailable. The regular financial workflow is unchanged.';
   by('cg-sop-confirm').hidden=true;
+  displayRevision(null);
   armButton.disabled=owner.disabled=saveDraft.disabled=true;
   by('cg-sop-receipts').replaceChildren();
  }
@@ -129,7 +132,7 @@ function refresh(){
 let displayedDraft=null;
 function displayRevision(draft){
  // Confirmation belongs only to the displayed revision and organization.
- const change=JSON.stringify(draft)!==JSON.stringify(displayedDraft);
+ const change=!sameDraft(draft,displayedDraft);
  if(change)pick.checked=false;
  displayedDraft=draft;
  approve.disabled=!draft||!pick.checked;discard.disabled=!draft;
@@ -159,7 +162,7 @@ saveDraft.addEventListener('click',async()=>{
 function decide(kind){
  const revision=displayedDraft,target=org;
  if(!revision||kind==='approve'&&!pick.checked)return;
- const guard=()=>org===target&&JSON.stringify(displayedDraft)===JSON.stringify(revision)&&(kind==='discard'||pick.checked);
+ const guard=()=>org===target&&sameDraft(displayedDraft,revision)&&(kind==='discard'||pick.checked);
  return save({kind,org:target,revision},guard).then(()=>{
   if(kind==='approve'&&armed?.org===target)armed=null;
   message(kind==='approve'?'Practice SOP approved. Prior runs keep their original revision. Select the new version for a fresh intake.':'Draft discarded. The approved practice SOP did not change.');

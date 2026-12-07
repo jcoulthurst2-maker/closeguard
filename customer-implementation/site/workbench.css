@@ -42,6 +42,8 @@ body{background:var(--cg-paper)}header{background:var(--cg-petrol)}.cg-overview-
 .cg-analytical #cg-close-exception:not(:empty){padding:7px 0 9px}
 .cg-analytical .cw-legacy-select{font-size:.86rem}
 .cg-analytical .cw-legacy-select select{width:100%}
+.cg-analytical .cw-legacy-select > summary{box-sizing:border-box;min-block-size:24px;padding-block-start:.22rem}
+@media (max-width:760px){.cg-analytical .cw-legacy-select > summary{min-block-size:44px;padding-block:.72rem}}
 .cg-analytical #cg-activity-details{min-width:0}
 .cg-analytical #cg-activity-details>summary,.cg-analytical #cg-financial-details>summary,.cg-analytical #cg-ledger-section>summary{position:absolute;width:1px;height:1px;min-height:0;overflow:hidden;clip-path:inset(100%);white-space:nowrap}
 .cg-analytical #cg-activity-details>summary:focus-visible,.cg-analytical #cg-financial-details>summary:focus-visible,.cg-analytical #cg-ledger-section>summary:focus-visible{position:static;width:auto;height:auto;clip-path:none;white-space:normal}

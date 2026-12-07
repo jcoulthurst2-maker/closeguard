@@ -30,8 +30,15 @@ function sourceSet(s){
 }
 const sig=(v,docs)=>v+':'+docs.map(d=>d.period).join(',');
 const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-const PROFILE_KEYS=['version','owner'];
-export function validateState(value){
+const PROFILE_KEYS=['version','owner'], DRAFT_KEYS=['version','owner','draftId'];
+const draftIdPattern=/^(alder|cove):([1-9][0-9]*):[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const validIdentity=(value,org,epoch)=>{
+ const match=typeof value==='string'?draftIdPattern.exec(value):null;
+ return !!match&&match[1]===org&&safeInt(Number(match[2]),epoch);
+};
+export const sameDraft=(a,b)=>keys(a,DRAFT_KEYS)&&keys(b,DRAFT_KEYS)&&
+ a.draftId===b.draftId&&a.version===b.version&&a.owner===b.owner;
+function inspectState(value,allowLegacyDrafts=false){
  const limit=Number.MAX_SAFE_INTEGER-1;
  if(!keys(value,['schema','epoch','orgs'])||value.schema!==SCHEMA||!(value.epoch===0||safeInt(value.epoch,limit))||!keys(value.orgs,ORG_IDS))fail('Saved SOP records are unavailable. Continue without an SOP; do not trust or overwrite the saved practice state.');
  for(const org of ORG_IDS){
@@ -39,7 +46,8 @@ export function validateState(value){
   if(!keys(x,['profiles','draft','receipts'])||!Array.isArray(x.profiles)||!safeInt(x.profiles.length,50)||
     !x.profiles.every((v,i)=>keys(v,PROFILE_KEYS)&&v.version===i+1&&OWNER_IDS.includes(v.owner))||
     !same(x.profiles[0],original)||
-    !(x.draft===null||(keys(x.draft,PROFILE_KEYS)&&safeInt(x.draft.version,50)&&x.draft.version===x.profiles.length+1&&OWNER_IDS.includes(x.draft.owner)))||
+    !(x.draft===null||((keys(x.draft,DRAFT_KEYS)&&validIdentity(x.draft.draftId,org,value.epoch)||allowLegacyDrafts&&keys(x.draft,PROFILE_KEYS))&&
+      safeInt(x.draft.version,50)&&x.draft.version===x.profiles.length+1&&OWNER_IDS.includes(x.draft.owner)))||
     !Array.isArray(x.receipts)||x.receipts.length>100)fail('Saved SOP history is unreadable. Continue without an SOP.');
   const prior=new Map();
   for(const r of x.receipts){
@@ -56,6 +64,17 @@ export function validateState(value){
   }
  }
  return value;
+}
+export function validateState(value){return inspectState(value);}
+export function restoreState(value){
+ // Validate all fields and history before dropping pre-identity pending drafts.
+ // Do not upgrade a review intent that has no attributable draft identity.
+ inspectState(value,true);
+ const dropped=ORG_IDS.filter(org=>keys(value.orgs[org].draft,PROFILE_KEYS));
+ if(!dropped.length)return {state:value,dropped};
+ const state=structuredClone(value);
+ for(const org of dropped)state.orgs[org].draft=null;
+ return {state:validateState(state),dropped};
 }
 export function profile(state,org){if(!ORG_IDS.includes(org))return orgFail();return state.orgs[org].profiles.at(-1);}
 export function nextPeriod(period){
@@ -91,10 +110,13 @@ export function applyChange(state,command){
   if(!OWNER_IDS.includes(command.owner)||record.profiles.length>=50)fail('Choose a supported evidence team within the local revision limit.');
   if(record.draft)fail('Confirm or discard the pending draft before creating another revision.');
   if(profile(next,org).owner===command.owner)fail('Choose a different evidence follow-up team for the revision.');
-  record.draft={version:record.profiles.length+1,owner:command.owner};
+   // Allocate only in the serialized writer. The epoch advances on every
+  // committed operation, and the random suffix separates reset histories.
+  if(typeof globalThis.crypto?.randomUUID!=='function')fail('This browser cannot create a fresh practice draft identity.');
+  record.draft={version:record.profiles.length+1,owner:command.owner,draftId:org+':'+(next.epoch+1)+':'+globalThis.crypto.randomUUID()};
  }else if(kind==='approve'||kind==='discard'){
-  if(!record.draft||!same(record.draft,command.revision))fail('The draft changed. Review the current draft before continuing.');
-  if(kind==='approve')record.profiles.push({...record.draft});
+  if(!sameDraft(record.draft,command.revision))fail('The draft changed. Review the current draft before continuing.');
+  if(kind==='approve')record.profiles.push({version:record.draft.version,owner:record.draft.owner});
   record.draft=null;
  }else if(kind==='record'){
   if(org!==command.intent?.org)orgFail();
