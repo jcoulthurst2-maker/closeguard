@@ -1,0 +1,50 @@
+{
+  "browser": "Chromium 149.0.7827.0",
+  "origin": "http://127.0.0.1:37827/",
+  "scenarios": [
+    "1440: same source, new Alder practice run; source hold intact",
+    "1440: actual handoff, workpaper and three-page memo read; no final workbook",
+    "1440: same exact PDF, Cove routing differs, hold count identical",
+    "1440: rollforward rows are identical across fictional organizations",
+    "1440: explicit repeat rejects old month and separately qualifies new PDF",
+    "1440: reload preserves draft and prior immutable v1 history; explicit v2 subsequently used",
+    "1440: repeated processing deduplicates SOP receipt without overriding latest observed hold",
+    "390: same source, new Alder practice run; source hold intact",
+    "390: actual handoff, workpaper and three-page memo read; no final workbook",
+    "390: same exact PDF, Cove routing differs, hold count identical",
+    "390: rollforward rows are identical across fictional organizations",
+    "390: explicit repeat rejects old month and separately qualifies new PDF",
+    "390: reload preserves draft and prior immutable v1 history; explicit v2 subsequently used",
+    "390: repeated processing deduplicates SOP receipt without overriding latest observed hold",
+    "320: same source, new Alder practice run; source hold intact",
+    "320: actual handoff, workpaper and three-page memo read; no final workbook",
+    "320: same exact PDF, Cove routing differs, hold count identical",
+    "320: rollforward rows are identical across fictional organizations",
+    "320: explicit repeat rejects old month and separately qualifies new PDF",
+    "320: reload preserves draft and prior immutable v1 history; explicit v2 subsequently used",
+    "320: repeated processing deduplicates SOP receipt without overriding latest observed hold",
+    "Cross-tab stale approval cannot be silently used for a new run",
+    "Invalid PDF never consumes an SOP receipt; supported replacement recovers",
+    "Re-serialized synthetic PDF can pass ordinary checks but cannot acquire script-defined SOP lineage",
+    "SOP selected after intake starts cannot attach to that in-flight file",
+    "Malformed local state fails closed; existing document workflow remains usable",
+    "Standalone February receipt never misrepresents a later January-to-February repeat"
+  ],
+  "measurements": [
+    {
+      "width": 1440,
+      "first_statement_to_context_ms": 421,
+      "initial_hold_count": 3
+    },
+    {
+      "width": 390,
+      "first_statement_to_context_ms": 375,
+      "initial_hold_count": 3
+    },
+    {
+      "width": 320,
+      "first_statement_to_context_ms": 400,
+      "initial_hold_count": 3
+    }
+  ]
+}
