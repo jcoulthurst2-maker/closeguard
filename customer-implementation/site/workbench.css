@@ -193,3 +193,13 @@ main:has(.cg-analytical){max-width:1480px;padding-block:20px}
 .cg-analytical #cg-close-exception{min-width:0}
 .cg-analytical :is(.cw-docked,.cw-context[open]) .cw-context-body #cg-resolve-content > .reviewgrid{margin-block:9px 0}
 .cg-analytical :is(.cw-docked,.cw-context[open]) .cw-context-body #cg-resolve-content > .reviewgrid label{font-size:.87rem;font-weight:680}
+.cg-ledger-review {border-inline-start:3px solid #557888;padding-inline-start:1rem;margin-block:0 1rem}
+.cg-ledger-review h4 {font-size:1.08rem;margin-block:.45rem}
+.cg-ledger-review [data-state="attention"] {color:#854423;font-weight:600}
+.cg-ledger-review [data-state="good"] {color:#215844;font-weight:600}
+.cg-ledger-review-list {padding-inline-start:1.4rem;margin-block:.75rem}
+.cg-ledger-review-list li {margin-block:.65rem}
+.cg-ledger-review-list p {margin:.15rem 0;overflow-wrap:anywhere}
+.cg-ledger-review .cg-ledger-files input {max-width:100%}
+.cg-ledger-review .cg-ledger-files input,.cg-ledger-review .cw-actions button {min-block-size:28px}
+@media (max-width:760px){.cg-ledger-review .cg-ledger-files input,.cg-ledger-review .cw-actions button {min-block-size:44px}}

@@ -1,0 +1,17 @@
+{
+  "schema": "closeguard-ledger-review/1",
+  "synthetic": true,
+  "book": "DEMO-CORE-CASH",
+  "currency": "USD",
+  "periods": [
+    {
+      "period": "2041-01",
+      "reference": "TRAINING-EXPORT-001",
+      "opening": "40.00",
+      "closing": "47.25",
+      "rows": [
+        { "id": "EXAMPLE-001", "date": "2041-01-19", "amount": "7.25" }
+      ]
+    }
+  ]
+}
