@@ -15,6 +15,7 @@ if(local&&!/^[a-f0-9]{64}$/.test(token??'')){
 if(local&&/^[a-f0-9]{64}$/.test(token??'')){
  const tag=get('cg-start-case'), heading=get('cg-start-heading'), copy=get('cg-start-copy');
  tag.textContent='PRIVATE INTERVIEW CASE';
+ account.dataset.privateMode='true';
  heading.textContent='Opening the original Fidelity statements';
  copy.textContent='The five local statements will be processed in this browser. Until the checks finish, no reconciliation result is shown.';
  notice.textContent='Private loopback session. Do not screen-share this mode without authorization.';
@@ -46,7 +47,7 @@ if(local&&/^[a-f0-9]{64}$/.test(token??'')){
   document.addEventListener('closeguard-pdf-admitted',()=>{
    delete account.dataset.sourceWait;
    heading.textContent='Original Fidelity statements loaded';
-   copy.textContent='Return to Results to review the statement checks and unresolved evidence.';
+   copy.textContent='Return to Overview to review the statement checks and unresolved evidence.';
    live.textContent='';
   },{once:true});
  }catch{

@@ -26,7 +26,7 @@ function scope(pinned){
       .map(e=>({id:e.id,date:e.date??null,dateStatus:e.dateStatus,amount:e.cash,page:e.page,row:e.sourceRow}))}));
 }
 function invalidate(message,flag='waiting'){
- sequence++;active=null;pending=null;download.disabled=true;clear.disabled=true;details.replaceChildren();
+ sequence++;active=null;pending=null;globalThis.closeguardPlanLedger?.(original,null);download.disabled=true;clear.disabled=true;details.replaceChildren();
  if(message)label(message,flag);
 }
 function refresh(){
@@ -106,6 +106,8 @@ input.addEventListener('change',async()=>{
   const report=reviewTrial({statements:scope(pin),input:ledger,ledgerSha256:hash});
   if(seq!==sequence||!same(pin,current()))return;
   active={pin,report};pending=null;
+  globalThis.closeguardPlanLedger?.(original,{status:report.status,fingerprint:report.ledgerSha256,covered:report.covered,total:report.loaded,
+    periods:report.coverage.map(x=>[x.period,x.status])});
   render(report);download.disabled=false;clear.disabled=false;
  }catch(error){
   if(seq!==sequence)return;

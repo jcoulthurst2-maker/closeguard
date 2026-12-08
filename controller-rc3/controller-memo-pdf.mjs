@@ -3,9 +3,9 @@
  */
 import {PDFDocument,StandardFonts,rgb} from './vendor/pdf-lib/pdf-lib.esm.min.mjs';
 const W=792,H=612,X=39,R=W-X,B=42,AREA=R-X;
-const ink=rgb(.075,.153,.203), muted=rgb(.25,.32,.36), teal=rgb(.035,.32,.34),
- white=rgb(1,1,1), grey=rgb(.91,.94,.94), pale=rgb(.965,.975,.975), amber=rgb(.96,.91,.79),
- darkAmber=rgb(.34,.23,.08), border=rgb(.81,.86,.86);
+const ink=rgb(.094,.118,.184), muted=rgb(.29,.31,.38), accent=rgb(.32,.21,.48),
+ white=rgb(1,1,1), grey=rgb(.925,.91,.954), pale=rgb(.972,.968,.982), amber=rgb(.97,.92,.82),
+ darkAmber=rgb(.34,.23,.08), border=rgb(.836,.823,.875), lavender=rgb(.82,.77,.92);
 const LIMIT={months:5,issues:6,checks:9,actions:6,outstanding:5};
 const APPENDIX_MIN_Y=55;
 const DEFAULT_LIMIT='Statement evidence only. No independent general-ledger verification, posting authorization, or Controller approval is implied.';
@@ -60,14 +60,15 @@ function para(page,s,x,y,font,size,width,maxLines,leading,color=ink){
  shown.forEach((l,i)=>draw(page,l,x,y-i*leading,font,size,color));
  return {y:y-shown.length*leading,short:a.length>shown.length};
 }
-function label(page,s,y,bold){draw(page,s,X,y,bold,11,teal);return y-17;}
+function label(page,s,y,bold){draw(page,s,X,y,bold,11,accent);return y-17;}
 function note(page,s,y,regular){return para(page,s,X,y,regular,8.1,AREA,3,11,muted).y;}
 function counter(shown,total,noun){return total>shown?String(total-shown)+' additional '+noun+' omitted here; see the detailed workpaper or exception record.':'';}
 function frame(page,pg,title,summary,font,bold){
  rect(page,0,H-86,W,86,ink);
- draw(page,'CLOSEGUARD  /  CONTROLLER REVIEW MEMORANDUM',X,585,bold,9,rgb(.64,.86,.85));
- draw(page,fit(title,bold,23,AREA),X,555,bold,23,white);
- draw(page,fit(summary,font,8.9,AREA),X,536,font,8.9,rgb(.82,.90,.90));
+ rect(page,X,576,18,1.5,lavender);
+ draw(page,'CLOSEGUARD  /  CONTROLLER REVIEW MEMORANDUM',X+26,573,bold,8.3,lavender);
+ draw(page,fit(title,bold,25,AREA),X,548,bold,25,white);
+ draw(page,fit(summary,font,8.9,AREA),X,533,font,8.9,rgb(.88,.86,.93));
  rule(page,B+1);
  draw(page,'SOURCE-LIMITED REVIEW  /  NOT AN AUTHORIZATION TO POST',X,26,bold,7.8,muted);
 }
@@ -194,7 +195,7 @@ function renderAppendix(pdf,items,regular,bold){
   const titleLines=wrapped(title,bold,10.5,AREA);let continuation=false;
   const head=()=>{
     const lines=continuation?['Continued / '+fit(title,bold,10.5,AREA-65)]:titleLines;
-    for(const line of lines){if(y<APPENDIX_MIN_Y)fresh();draw(page,line,X,y,bold,10.5,teal);y-=12}
+    for(const line of lines){if(y<APPENDIX_MIN_Y)fresh();draw(page,line,X,y,bold,10.5,accent);y-=12}
     y-=2;
   };
   head();
@@ -209,6 +210,237 @@ function renderAppendix(pdf,items,regular,bold){
  }
 }
 
+async function editorialMemo(model){
+ const doc=model.editorial;
+ if(doc.schema!=='cg-controller-editorial-v1'||doc.revision!==model.workPlan?.revision)throw Error('The report and source revision must agree.');
+ const pdf=await PDFDocument.create({updateMetadata:false});
+ const normal=await pdf.embedFont(StandardFonts.Helvetica), strong=await pdf.embedFont(StandardFonts.HelveticaBold);
+ const ex=doc.executive, approval=doc.approval, topics=doc.topics;
+ pdf.setTitle('Brokerage close | Controller review memorandum');
+ pdf.setAuthor('CloseGuard');pdf.setCreator('CloseGuard Controller');pdf.setProducer(doc.schema);
+ pdf.setSubject('Statement evidence; no posting or approval | Work plan '+doc.revision);
+ let pg,y,tag,sub;
+ const start=(name,caption)=>{
+   tag=name;sub=caption;
+   pg=pdf.addPage([W,H]);
+   frame(pg,pdf.getPageCount(),name,caption,normal,strong);
+   y=501;
+ };
+ const split=(s,font=normal,size=9.6,width=AREA)=>wrapped(financeText(s),font,size,width);
+ const lines=(a,{x=X,font=normal,size=9.6,leading=12,color=ink}={})=>{
+   for(const l of a){draw(pg,l,x,y,font,size,color);y-=leading}
+ };
+ const section=(title,body='',opt={})=>{
+   const size=opt.size??9.6, lead=opt.leading??11.8, x=opt.x??X, width=opt.width??AREA;
+   const head=split(title,strong,11.4,width);
+   const copy=split(body,normal,size,width);
+   const need=head.length*14+Math.min(copy.length,2)*lead+12;
+   if(y-need<59)start(tag,sub+' | Continued');
+   if(opt.rule)rule(pg,y+7);
+   lines(head,{x,font:strong,size:11.4,leading:14,color:accent});
+   let n=0;
+   while(n<copy.length){
+    const remaining=Math.floor((y-57)/lead);
+    if(remaining<Math.min(2,copy.length-n)){
+      start(tag,sub);
+      lines(split(title+' / Continued',strong,11.4,width),{x,font:strong,size:11.4,leading:14,color:accent});
+      continue;
+    }
+    let chunk=Math.min(remaining,copy.length-n);
+    if(copy.length-n-chunk===1&&chunk>2)chunk--;
+    lines(copy.slice(n,n+chunk),{x,size,leading:lead,color:opt.color??ink});
+    n+=chunk;
+   }
+   y-=opt.after??8;
+ };
+ const run=(s,opt={})=>{
+   const a=split(s,opt.font??normal,opt.size??9.6,opt.width??AREA);
+   const leading=opt.leading??12;
+   while(a.length){
+    const available=Math.floor((y-57)/leading)+1;
+    if(available<Math.min(2,a.length)){start(tag,sub);continue;}
+    const count=Math.min(available,a.length);
+    const take=count>2&&a.length-count===1?count-1:count;
+    lines(a.splice(0,take),opt);
+   }
+   y-=opt.after??6;
+ };
+ const periodList=ex.periodText||'Reporting period not established';
+ const sourceCount=ex.sourceSet.reduce((n,p)=>n+p.pages,0);
+ const range=ex.sourceSet.length>1?ex.sourceSet[0].period+' to '+ex.sourceSet.at(-1).period:ex.sourceSet[0]?.period??periodList;
+ start('Brokerage statement review',range+'   /   USD   /   '+(model.draft!==false?'Controller draft':'Statement review'));
+ rect(pg,X,y-14,model.draft!==false?127:144,19,model.draft!==false?amber:pale);
+ draw(pg,model.draft!==false?'DRAFT / EVIDENCE OPEN':'STATEMENT REVIEW COPY',X+8,y-8,strong,8.3,model.draft!==false?darkAmber:accent);
+ y-=29;
+ run(ex.status,{font:strong,size:11.5,leading:14,after:4});
+ run(ex.boundary,{size:9.1,leading:11,after:8,color:muted});
+ if(ex.scopeNotice)run(ex.scopeNotice,{size:9,leading:11,color:darkAmber});
+ if(ex.bridge){
+   const d=ex.bridge, values=[['Opening value',d.opening],['Net account funding',d.funding],['Investment movement',d.investment],['Ending value',d.closing],
+     ['Statement variance',sumExact(ex.periods,'variance')]];
+   const cw=AREA/values.length;
+   const sizes=values.map(([,v],n)=>Math.min(n===3?16:14,(cw-16)*10/strong.widthOfTextAtSize(amount(v)??'Not established',10)));
+   if(sizes.every(size=>size>=9.2)){
+    rect(pg,X,y-45,AREA,49,pale);rect(pg,X+cw*3,y-45,cw,49,grey);
+    values.forEach(([key,v],n)=>{
+      if(n)pg.drawLine({start:{x:X+cw*n,y:y-39},end:{x:X+cw*n,y:y-1},color:border,thickness:.7});
+      draw(pg,key,X+cw*n+8,y-11,strong,8.6,muted);draw(pg,amount(v),X+cw*n+8,y-32,strong,sizes[n],n===3?accent:ink);
+    });
+    y-=57;
+   }else {
+     run(values.map(([k,v])=>k+' '+(amount(v)??'not established')).join('; ')+'.',{font:strong});
+   }
+ }
+ if(ex.summary)run(ex.summary+' Investment movement is not a rate of return.',{size:9.8,leading:12.5,after:13});
+ const headers=['Reporting period','Opening','Net funding','Investment','Calculated close','Reported close','Variance'];
+ const weights=[.15,.14,.14,.13,.15,.15,.14], widths=weights.map(v=>v*AREA);
+ const offsets=widths.map((_,n)=>widths.slice(0,n).reduce((a,b)=>a+b,0));
+ function tableHeading(){
+  rect(pg,X,y-12,AREA,18,accent);
+  headers.forEach((k,n)=>draw(pg,k,X+offsets[n]+7,y-6,strong,8.6,white));
+  y-=19;
+ }
+ tableHeading();
+ for(const [n,r] of ex.periods.entries()){
+   const keys=['opening','funding','investment','calculated','closing','variance'];
+   const cells=[r.period,...keys.map(k=>amount(r[k])??'Not reported')];
+   const ws=cells.map((v,k)=>split(v,k===5?strong:normal,9.4,widths[k]-14));
+   const h=Math.max(...ws.map(a=>a.length))*12+6;
+   if(y-h<70){start('Brokerage statement review',range+' / Statement schedule continued');tableHeading();}
+   if(n%2===0)rect(pg,X,y-h+4,AREA,h,pale);
+   ws.forEach((a,k)=>a.forEach((v,index)=>{
+     const font=k===5?strong:normal;
+     const anchor=k?offsets[k]+widths[k]-8-font.widthOfTextAtSize(v,9.4):7;
+     draw(pg,v,X+anchor,y-index*12-5,font,9.4,k===5?accent:ink);
+   }));
+   y-=h;
+ }
+ y-=10;
+ run(ex.sourceSet.length+' statements / '+sourceCount+' source pages. Opening values come from the supplied statements. See Rollforward for signed component detail and Control comparison for source-to-calculation tests.',{size:9,leading:11.3,after:8,color:muted});
+ if(topics.length){
+  const lead=topics[0];
+  const roles=[...new Set(approval.requests.filter(r=>r.topicIds.includes(lead.id)).map(r=>r.role).filter(Boolean))];
+  run('First decision: '+lead.title+'.'+(roles.length?' Proposed lead: '+roles.join(' / ')+'.':''),{font:strong,size:9.4,leading:12,after:6,color:accent});
+ }
+ if(model.preparedBy)run('Prepared by '+model.preparedBy+'.',{size:8.9,color:muted});
+ start('Material movements and exceptions','Observed activity, accounting implications and the evidence needed next');
+ if(!topics.length)run('No material activity requiring a separate narrative was identified in the admitted source. See the approval roadmap for review boundaries.');
+ for(const t of topics){
+   const focused=t.id==='fees-cutoff'&&t.facts.some(f=>!f.observedDate&&f.workingDate)?
+     t.sourceRefs.filter(r=>t.facts.some(f=>!f.observedDate&&f.workingDate&&f.period===r.period)):t.sourceRefs;
+   const locs=compactSourceReferences(focused);
+   const signSpecific=t.id.startsWith('cash-')||t.id.startsWith('equity-');
+   const nLoc=signSpecific?Math.min(3,locs.length):Math.min(2,locs.length);
+   const focus=t.id==='fees-cutoff'&&t.primarySourceRef&&focused!==t.sourceRefs?
+     compactSourceReferences([t.primarySourceRef])[0]:null;
+   const source=focus?'Cutoff: '+focus+'; see Activity for related rows.':locs.length?'Source: '+locs.slice(0,nLoc).map(v=>{
+     const rs=t.sourceRefs.filter(r=>v.startsWith(r.period+' '));
+     if(signSpecific||rs.length<4)return v;
+     return sqPages(rs);
+   }).join(' / ')+(nLoc<locs.length?' / additional rows in Activity.':'.'):null;
+   const req=approval.requests.filter(r=>r.topicIds.includes(t.id)).map(r=>r.id);
+   const title=t.ordinal+'  '+t.title;
+   const body=[t.paragraph,t.uncertainty].filter(Boolean).join(' ');
+   const action=t.action??'';
+   const ref='Controller decisions / '+t.ordinal+(req.length?' | '+req.join(', '):'')+'.';
+   const lhs=511, gap=17, rhs=AREA-lhs-gap, xR=X+lhs+gap;
+   const head=split(title,strong,11.35);
+   const event=split(body,normal,9.45,lhs);
+   const take=split(action,normal,9.2,rhs);
+   const loc=split([source,ref].filter(Boolean).join(' '),normal,8.1);
+   const h=head.length*13.5+Math.max(event.length,take.length)*10.7+loc.length*9.4+8;
+   if(h>440){
+    // Long notes and unusually many facts get full-width continuation pages.
+    section(title,[body,action&&'Next: '+action].filter(Boolean).join(' '),{size:9.5,leading:11.05,after:1,rule:true});
+    run(loc.join(' '),{size:8.1,leading:9.4,after:7,color:muted});
+    continue;
+   }
+   if(y-h<55)start('Material movements and exceptions','Movements and decisions continued');
+   rule(pg,y+11);
+   lines(head,{font:strong,size:11.35,leading:13.5,color:accent});
+   const top=y;
+   if(take.length){
+    pg.drawLine({start:{x:xR-8,y:top+5},end:{x:xR-8,y:top-Math.max(event.length,take.length)*10.7+4},color:border,thickness:.72});
+    take.forEach((line,j)=>draw(pg,line,xR,top-10.7*j,normal,9.2,ink));
+   }
+   lines(event,{size:9.45,leading:10.7});
+   y=Math.min(y,top-take.length*10.7)-1;
+   lines(loc,{size:8.1,leading:9.4,color:muted});
+   y-=7;
+ }
+ start('Controls, evidence and next steps','Statement preparation and independent close approval');
+ function matrix(leftLabel,rightLabel,rows,left=190){
+   if(!rows.length)return;
+   const right=AREA-left;
+   const bar=()=>{
+     rect(pg,X,y-11,AREA,17,accent);
+     draw(pg,leftLabel,X+7,y-5,strong,8.6,white);
+     draw(pg,rightLabel,X+left+7,y-5,strong,8.6,white);
+     y-=18;
+   };
+   if(y<101)start('Controls, evidence and next steps',leftLabel+' continued');
+   bar();
+   rows.forEach(([k,v],n)=>{
+     const a=split(k,strong,8.85,left-14), b=split(v,normal,8.85,right-14);
+     const h=Math.max(a.length,b.length)*10.65+5;
+     if(h>400){section(k,v,{size:9,leading:11.3,after:3});return;}
+     if(y-h<62){start('Controls, evidence and next steps',leftLabel+' continued');bar();}
+     if(n%2===0)rect(pg,X,y-h+5,AREA,h,pale);
+     a.forEach((w,i)=>draw(pg,w,X+7,y-5-i*10.65,strong,8.85,ink));
+     b.forEach((w,i)=>draw(pg,w,X+left+7,y-5-i*10.65,normal,8.85,ink));
+     y-=h;
+   });
+   y-=7;
+ }
+ const technicalLabels={
+  'Source set and decoded page coverage':'Source coverage',
+  'Evidence holds and independent substantiation':'Evidence and approval',
+  'Running and daily cash':'Running and daily cash',
+  'Holdings and investment change':'Holdings and investment',
+  'Comparable YTD amounts':'Comparable YTD controls'
+ };
+ const checks=approval.validation.map(check=>{
+   const title=technicalLabels[check.label]??check.label;
+   const detail=check.label==='Economic activity'?check.status+'. See Activity for the category detail.':
+     check.label==='Evidence holds and independent substantiation'?check.status+'. See the requests and sign-off below.':
+     check.label==='Holdings and investment change'||check.label==='Comparable YTD amounts'?check.status+'. '+check.detail:check.detail??check.status;
+   return [title,detail.replace(/\b(\d+) ([a-z ]*?)\(s\)/gi,(_m,n,w)=>n+' '+w+(+n===1?'':'s'))];
+ });
+ matrix('Statement control','Validation result',checks);
+ const reqRows=approval.requests.map(r=>{
+   const scope=r.periods.length?r.periods.join(', ')+(r.subject?'; '+r.subject:''):'';
+   return [r.id+'   '+r.role+(scope?'\n'+scope:''),r.document];
+ });
+ matrix('Request and proposed role','Evidence to obtain before approval',reqRows,194);
+ if(!approval.requests.length)run('No unresolved evidence request is listed for the admitted source.',{size:9,leading:11});
+ if(approval.localActivity)run(approval.localActivity.summary,{size:9,leading:11,after:6,color:muted});
+ y-=6;
+ section('Controller approval checklist','',{after:2});
+ for(const [n,v] of approval.roadmap.entries())run((n+1)+'. '+v,{size:9.2,leading:11.2,after:3});
+ const plainDir=[
+   topics.length?(approval.requests.length?'See Controller decisions and Evidence requests in the workpaper.':'See Controller decisions in the workpaper.'):null,
+   'Activity retains the signed statement rows. The optional memo evidence index records exact source fingerprints and the report revision.'
+ ].filter(Boolean).join(' ');
+ run(plainDir,{size:8.45,leading:10.3,after:6,color:muted});
+ if(y<85)start('Controls, evidence and next steps','Reviewer sign-off');
+ y-=4;
+ rect(pg,X,y-22,AREA,34,pale);
+ run('Reviewer: ______________________    Date: ____________    Disposition: _____________________________',{x:X+8,size:8.8,leading:11,after:3});
+ run('Controller approval: ____________________________    Date: ____________',{x:X+8,size:8.8,leading:11,after:3});
+ if(model.guidance?.magnitude){
+   const g=model.guidance.magnitude;
+   const basis=[g.text,'Source: '+g.sourceRefs.map(r=>r.period+', page '+r.page+', row '+r.row).join('; ')+'. This is neither return nor a materiality threshold.'];
+   if(y-55<57)renderAppendix(pdf,[['Scale of the active investigation',basis]],normal,strong);
+   else section('Scale of the active investigation',basis.join(' '),{size:8.45,leading:10.3,after:4});
+ }
+ const total=pdf.getPageCount();
+ pdf.getPages().forEach((p,n)=>draw(p,String(n+1).padStart(2,'0')+' / '+String(total).padStart(2,'0'),R-37,26,strong,8.8,accent));
+ return pdf.save({useObjectStreams:false});
+}
+function sqPages(rs){
+ return rs[0].period+' pp. '+[...new Set(rs.map(r=>r.page))].join(', ')+' (exact rows in Activity)';
+}
+
 /**
  * @param {object} model Exact report presentation data; numeric inputs must be
  * decimal text in the supplied currency scope. Input is never silently sealed
@@ -217,6 +449,7 @@ function renderAppendix(pdf,items,regular,bold){
  */
 export async function controllerMemoPdf(model){
  if(!model||typeof model!=='object')throw new TypeError('A Controller memo model is required.');
+ if(model.editorial)return editorialMemo(model);
  const pdf=await PDFDocument.create({updateMetadata:false});
  const regular=await pdf.embedFont(StandardFonts.Helvetica);
  const bold=await pdf.embedFont(StandardFonts.HelveticaBold);
@@ -225,13 +458,26 @@ export async function controllerMemoPdf(model){
  const periods=list(model.periods), shown=periods.slice(-LIMIT.months), intelligence=model.intelligence;
  const allIssues=list(intelligence?.issues).length?list(intelligence.issues):list(model.issues);
  const featured=list(intelligence?.featuredIssues);
- const issues=(featured.length?featured.map(x=>typeof x==='string'?allIssues.find(i=>i.id===x):x).filter(Boolean):allIssues);
- const pending=[];
+ const nativeIssues=(featured.length?featured.map(x=>typeof x==='string'?allIssues.find(i=>i.id===x):x).filter(Boolean):allIssues);
+ const pending=[], runs=list(model.workPlan?.recurrences);
+ const represented=new Map(runs.flatMap(r=>r.nativeIds.map(n=>[n,r]))), emitted=new Set();
+ const issues=nativeIssues.flatMap(i=>{
+  const r=represented.get(i.id);
+  if(!r)return [i];
+  if(emitted.has(r.id))return [];
+  emitted.add(r.id);
+  pending.push([r.title,[...r.detail,r.caveat,'Keep the exact source locations with the workpaper and evidence index.']]);
+  return [{id:r.id,kind:'reported-recurrence',title:r.title,priority:'high',status:'analytical-link',
+   presentation:{event:r.text,meaning:'Each month is a separate statement observation, not a cross-period match or approved accounting entry.',
+    action:r.action}, fact:r.text,inference:r.caveat,question:r.action,
+   evidence:r.sourceRefs.map(v=>({...v,hash:v.digest}))}];
+ });
  const endpoint=shown.map(x=>x?.period).filter(x=>monthIndex(x)!=null);
- pdf.setSubject('Statement evidence; no posting or approval'+(endpoint.length?' | '+endpoint[0]+(endpoint.length>1?' to '+endpoint.at(-1):''):''));
+ pdf.setSubject('Statement evidence; no posting or approval'+(endpoint.length?' | '+endpoint[0]+(endpoint.length>1?' to '+endpoint.at(-1):''):'')+(model.workPlan?' | Work plan '+model.workPlan.revision:''));
  // Do not derive a made-up metadata creation date from a statement. Omitting
  // Created/Modified metadata deliberately makes equivalent editions reproducible.
 
+ const guidance=model.guidance;
  const scope=text(model.scope??model.subtitle)||'Supported statement data supplied for this review.';
  const draft=model.draft!==false, decision=text(model.decision)||'No complete close decision was supplied. Controller review remains required.';
  const preparer=text(model.preparedBy??model.preparer)||'Not provided';
@@ -272,11 +518,12 @@ export async function controllerMemoPdf(model){
    endpoint.length?'Reporting periods: '+endpoint[0]+(endpoint.length>1?' to '+endpoint.at(-1):''):'Reporting period not established',regular,bold);
   const badge=draft?'DRAFT  /  REVIEW REQUIRED':'STATEMENT WORKPAPER  /  REVIEW ONLY';
   rect(page,X,498,bold.widthOfTextAtSize(badge,8.8)+18,18,draft?amber:pale);
-  draw(page,badge,X+9,504,bold,8.8,draft?darkAmber:teal);
+  draw(page,badge,X+9,504,bold,8.8,draft?darkAmber:accent);
   let y=484;
   const openHolds=intelligence?.controls?.holdCount;
+  const recommendation=list(model.narrative).find(x=>x.intent==='action');
   const shortDecision=qualifiedExecutive&&draft&&Number.isSafeInteger(openHolds)&&openHolds>0?
-    'Statement balances tie. '+openHolds+' required evidence '+(openHolds===1?'item remains':'items remain')+' open. Final Excel and CSV are blocked.':decision;
+    'The supplied statements tie. Final workpapers are withheld while required evidence remains outstanding.':decision;
   const disposition=para(page,shortDecision,X,y,bold,10.8,AREA,2,12.5);y=disposition.y-2;
   const basis=para(page,scope,X,y,regular,9,AREA,2,10.5,muted);y=basis.y-5;
   if(disposition.short||basis.short)pending.push(['Complete scope and disposition',[decision,scope]]);
@@ -290,11 +537,12 @@ export async function controllerMemoPdf(model){
    const metrics=[['Reported opening',bridge.opening],['Net boundary funding',bridge.netBoundaryFunding],
     ['Investment contribution',bridge.investmentContribution],['Reported ending',bridge.closing],['Statement variance',bridge.variance]];
    const c=AREA/metrics.length;
-   if(metrics.every(([,v])=>bold.widthOfTextAtSize(amount(v),13)<=c-17)){
-    y-=2;rect(page,X,y-43,AREA,47,grey);
+   if(metrics.every(([,v],i)=>bold.widthOfTextAtSize(amount(v),i===3?15:12.7)<=c-17)){
+    y-=2;rect(page,X,y-43,AREA,47,pale);
+    rect(page,X+3*c,y-43,c,47,grey);
     metrics.forEach(([k,v],n)=>{
      const x=X+n*c+8;if(n)page.drawLine({start:{x:x-8,y:y-38},end:{x:x-8,y:y},color:border,thickness:.7});
-     draw(page,k,x,y-10,bold,8.4,muted);draw(page,amount(v),x,y-29,bold,13,n===3?teal:ink);
+     draw(page,k,x,y-10,bold,8.4,muted);draw(page,amount(v),x,y-29,bold,n===3?15:12.7,n===3?accent:ink);
     });
     y-=57;
     y=para(page,'Investment contribution combines income, fees and changes in position value; it is not a return measure. Internal cash and fund sweeps are excluded from funding.',X,y,regular,9.1,AREA,2,10.6,muted).y-3;
@@ -317,7 +565,7 @@ export async function controllerMemoPdf(model){
   if(shown.length){
    const useTotal=shown.length>1, colCount=shown.length+(useTotal?1:0), labelW=155, cellW=(AREA-labelW)/colCount;
    const headH=17,rowH=14.3;
-   rect(page,X,y-headH+3,AREA,headH,teal);
+   rect(page,X,y-headH+3,AREA,headH,accent);
    draw(page,'STATEMENT CONTROLS  /  USD',X+7,y-9,bold,8.8,white);
    [...shown.map(p=>headerText(p?.period)),...(useTotal?['Period total']:[])].forEach((name,i)=>{
     const a=fit(name,bold,8.1,cellW-9),w=bold.widthOfTextAtSize(a,8.1);
@@ -327,13 +575,13 @@ export async function controllerMemoPdf(model){
    for(const [index,[name,key]] of currencyKeys.entries()){
      const isClose=key==='closing'||key==='variance', f=isClose?bold:regular;
      if(isClose||index%2===0)rect(page,X,y-rowH+4,AREA,rowH,isClose?grey:pale);
-     draw(page,name,X+7,y-7,f,9,isClose?teal:ink);
+     draw(page,name,X+7,y-7,f,9,isClose?accent:ink);
      shown.forEach((p,i)=>{tooWide=value(page,p?.[key],X+labelW+i*cellW,y-7,cellW,f,key==='variance'&&!zero(p?.[key])?darkAmber:ink)||tooWide;});
      if(useTotal){
        const isBoundary=['opening','closing','calculated'].includes(key);
        const boundary=key==='opening'?shown[0]?.[key]:shown.at(-1)?.[key];
        const total=complete?(isBoundary?boundary:sumExact(shown,key)):null;
-       tooWide=value(page,total,R-cellW,y-7,cellW,bold,teal)||tooWide;
+       tooWide=value(page,total,R-cellW,y-7,cellW,bold,accent)||tooWide;
      }
      y-=rowH;
    }
@@ -344,71 +592,88 @@ export async function controllerMemoPdf(model){
   }else{
    y=para(page,'No periods supplied. Do not rely on this memo for any statement balance.',X,y,regular,9,AREA,2,12,muted).y-10;
   }
+  if(guidance?.nextStep||recommendation){
+   const next='Next decision: '+(guidance?.nextStep??recommendation.sentence);
+   const lines=wrapped(next,bold,9,AREA);
+   if(lines.length<=2&&y-lines.length*11>79)y=para(page,next,X,y,bold,9,AREA,lines.length,11,accent).y-3;
+   else pending.push(['Current review decision',[next]]);
+  }
   const lead=issues.find(e=>e?.kind==='equity-lifecycle'&&e?.status==='analytical-link'&&text(e.summary))??issues[0];
-  if(lead&&y>=93){
+  if(lead&&!recommendation&&!guidance?.nextStep&&y>=93){
    const headline='Priority review (page 2): '+financeText(lead.title??lead.summary??lead.fact??lead.sourceFact);
    const ls=wrapped(headline,bold,9,AREA);
-   if(ls.length<=2&&y-ls.length*11>=73)y=para(page,headline,X,y,bold,9,AREA,2,11,teal).y-4;
+   if(ls.length<=2&&y-ls.length*11>=73)y=para(page,headline,X,y,bold,9,AREA,2,11,accent).y-4;
    else pending.push(['Priority for review',[headline]]);
   }
-  const drivers=list(model.drivers).filter(x=>text(x));
-  if(drivers.length){
-   let rendered=0;
-   for(const driver of drivers.slice(-2)){
-    const v=financeText(driver), lines=wrapped(v,regular,8.8,AREA);
-    if(y-lines.length*10.3<82)break;
-    y=para(page,v,X,y,regular,8.8,AREA,lines.length,10.3,ink).y-1;rendered++;
-   }
-   if(rendered<drivers.length){
-    if(y>=82)draw(page,'See the appendix for other periods and the workpaper for source detail.',X,y,regular,8.8,teal);
-    pending.push(['Other period funding and investment drivers',drivers.slice(0,drivers.length-rendered).map(financeText)]);
-   }
+  if(guidance?.status&&y>=103){
+   const lines=wrapped(guidance.status,regular,8.8,AREA);
+   if(y-lines.length*10.3>=85)y=para(page,guidance.status,X,y,regular,8.8,AREA,lines.length,10.3,muted).y-3;
+   else pending.push(['Investigation progress',[guidance.status]]);
+  }
+  const periodsExplained=guidance?.periodMovements;
+  if(periodsExplained?.summary){
+   const line=periodsExplained.summary, lines=wrapped(line,regular,9,AREA);
+   if(y-lines.length*10.5>=82)y=para(page,line,X,y,regular,9,AREA,lines.length,10.5,ink).y-2;
+   else pending.push(['Largest reported monthly movements',[line]]);
+  }
+  if(periodsExplained?.rows?.length>1){
+   pending.push(['Monthly sources of account movement',periodsExplained.rows.map(p=>
+    p.period+': net account funding '+amount(p.funding)+'; income, fees and position-value changes '+amount(p.investment)+
+    '. Total movement '+amount(p.net)+'. See the '+p.period+' statement and Rollforward worksheet.')]);
+  }else if(!periodsExplained&&list(model.drivers).length){
+   pending.push(['Reported period detail',list(model.drivers).filter(v=>text(v)).map(financeText)]);
   }
   rule(page,70);
   draw(page,fit(identifiers,bold,8.1,AREA),X,55,bold,8.1,muted);
+  if(model.workPlan)draw(page,'Review plan '+model.workPlan.revision,X,42,regular,7.8,muted);
  }
  {
-  const page=pdf.addPage([W,H]);frame(page,2,'Material movements and exceptions','Separate observed activity, unresolved interpretation and the requested decision evidence.',regular,bold);
+  const page=pdf.addPage([W,H]);frame(page,2,'Material movements and exceptions','What the statements show, what remains unresolved, and what to obtain.',regular,bold);
   const material=issues.slice(0,LIMIT.issues).map(issueView);
   const issueCount=Number.isSafeInteger(model.issueCount)&&model.issueCount>=allIssues.length?model.issueCount:allIssues.length;
-  const xValues=[X,X+(AREA+15)/2], w=(AREA-15)/2, rowH=147, first=507;
-  if(!material.length)para(page,'No priority items were supplied for this memo. Omission does not clear controls; inspect the workpaper.',X,474,regular,9.3,AREA,2,12,muted);
-  material.forEach((entry,index)=>{
-   const y=first-Math.floor(index/2)*rowH,x=xValues[index%2],left=x+10;
-   const cardH=rowH-8, contentW=w-20, card=decisionCard(entry,index+1,regular,bold,contentW,cardH);
-   rect(page,x,y-cardH,w,cardH,index%2===0?pale:grey);
-   rect(page,x,y-cardH,3,cardH,/hold|critical/i.test(entry.priority)?darkAmber:teal);
-   if(!exactLine(page,card.scope,left,y-14,bold,8.4,contentW,teal))draw(page,String(index+1).padStart(2,'0')+' / Review',left,y-14,bold,8.4,teal);
-   let yy=y-29;
-   for(const line of card.title){draw(page,line,left,yy,bold,10.9);yy-=12}
-   yy-=2;
-   for(const [,,lines] of card.sections){
-    for(const line of lines){draw(page,line,left,yy,regular,9.05);yy-=10.35;}
-    yy-=1;
+  const where=AREA-35; let y=504, printed=0, decisionSummary=0;
+  const write=(lines,x,font,size,leading,color)=>{for(const line of lines){draw(page,line,x,y,font,size,color);y-=leading;}};
+  if(!material.length)para(page,'The supplied scope has no material item listed in this decision memo. Check the workpaper before relying on the review disposition.',X,474,regular,9.3,AREA,2,12,muted);
+  for(const [index,entry] of material.entries()){
+   const card=decisionCard(entry,index+1,regular,bold,where,1000);
+   const name=wrapped(entry.name,bold,12,where);
+   const body=card.body.map(([k,v])=>[k,v,wrapped(k==='Event'||k==='Meaning'?v:(k==='Action'?'Next: ':k+': ')+v,regular,9.55,where)]);
+   const firstLines=body.flatMap(x=>x[2]);
+   const need=18+name.length*13+firstLines.length*10.8+body.length;
+   const print=y-need>=81;
+   if(print){
+    rule(page,y+4);
+    draw(page,String(index+1).padStart(2,'0'),X,y-10,bold,9,accent);
+    y-=10;
+    write(name,X+32,bold,12,13,ink);
+    for(const [key,,lines] of body){write(lines,X+32,regular,9.55,10.8,key==='Evidence'?muted:ink);y-=1;}
+    y-=8;printed++;
+   }else{
+    const next=card.body.find(([label])=>label==='Action')?.[1];
+    const short=wrapped(next?'Action: '+next:'Read the full finding in the appendix.',regular,9.2,where);
+    if(y-18-name.length*13-short.length*10.8>=75){
+     rule(page,y+4);draw(page,String(index+1).padStart(2,'0'),X,y-10,bold,9,accent);y-=10;
+     write(name,X+32,bold,12,13,ink);write(short,X+32,regular,9.2,10.8,ink);
+     y-=8;decisionSummary++;
+    }
    }
-   const presented=card.continuation?new Set():new Set(card.body.map(([,v])=>v));
-   const supplied=new Set(card.body.map(([k])=>k));
-   const redundant=({Interpretation:'Meaning',Next:'Action'}) ;
-   const detail=entry.fields.filter(([k,v])=>!presented.has(v)&&
-    (card.continuation||!model.workpaperId||!redundant[k]||!supplied.has(redundant[k])));
-   if(entry.reportedGain.length)detail.push(['Custodian-reported realized gain/(loss) only',
-     entry.reportedGain.map(g=>amount(g.amount)+' / '+compactSourceReferences(g.evidence).join('; ')).join(' / ')+' / Excluded from the balance bridge; no independent P&L verification.']);
-   const stated=card.continuation?card.body:[];
-   // Exact source wording lives in the linked evidence index, not a second transcript in the memo.
-   if(detail.length||stated.length&&card.continuation||!model.workpaperId&&entry.sourceDetails.length){
-    const compact=[...stated,...detail].map(([k,v])=>k+': '+v).join('  /  ');
-    pending.push([String(index+1).padStart(2,'0')+' / '+entry.name,
-     [compact,...(!model.workpaperId?entry.sourceDetails.map(([label,v])=>label+': '+v):[])]]);
-   }
-  });
+   const main=new Set(card.body.map(([,v])=>v));
+   const redundant=({Interpretation:'Meaning',Next:'Action'});
+   const supplied=new Set(card.body.map(([label])=>label));
+   const detail=entry.fields.filter(([k,v])=>!main.has(v)&&(!model.workpaperId||!redundant[k]||!supplied.has(redundant[k])));
+   if(entry.reportedGain.length)detail.push(['Reported gain or loss locators',
+    entry.reportedGain.map(g=>amount(g.amount)+' / '+compactSourceReferences(g.evidence).join('; ')).join(' / ')]);
+   const supplemental=[...(print?[]:card.body),...detail,...(!model.workpaperId?entry.sourceDetails:[])];
+   if(supplemental.length)pending.push([String(index+1).padStart(2,'0')+' / '+entry.name,
+    supplemental.map(([label,value])=>label+': '+value)]);
+  }
   const hiddenIssueCount=Math.max(0,issueCount-material.length);
   const remainder=allIssues.filter(x=>!issues.slice(0,LIMIT.issues).includes(x)).map(issueView);
-  if(hiddenIssueCount)draw(page,hiddenIssueCount+' additional reporting entries (not hold count) / see workbook and memo evidence index.',X,66,regular,8.8,muted);
-  // The primary memo is not a bulk review-log export. Non-featured supplied items
-  // are available in the appendix when there is no external workbook destination.
+  if(printed+decisionSummary<material.length)draw(page,'The appendix continues the material findings in full.',X,68,bold,8.8,accent);
+  else if(hiddenIssueCount)draw(page,'The workpaper and evidence index cover '+hiddenIssueCount+' additional reporting entries.',X,68,regular,8.8,muted);
   if(remainder.length&&!model.workpaperId)
    for(const e of remainder)pending.push([e.name,e.fields.map(([label,v])=>label+': '+v)]);
-  draw(page,pending.length?'Detailed decisions and complete source locations: see the decision appendix.':'No journal entry, evidence waiver or posting is authorized.',X,53,bold,8.6,teal);
+  draw(page,'Use the cited workpaper and evidence index to inspect original records.',X,53,bold,8.6,accent);
  }
  {
   const page=pdf.addPage([W,H]);frame(page,3,'Controls, evidence and next steps','Statement preparation  /  external substantiation and Controller approval remain separate',regular,bold);
@@ -424,7 +689,7 @@ export async function controllerMemoPdf(model){
    const rowH=Math.min(2,Math.max(1,bodyLines.length))*10+6;
    if(i%2===0)rect(page,X,y-rowH+5,AREA,rowH,pale);
    draw(page,fit(title,bold,9.1,208),X+6,y-2,bold,9.1);
-   const val=para(page,body,X+221,y-2,regular,9,textW,2,10,/hold|not |open|pending|missing|unverified/i.test(status)?darkAmber:teal);
+   const val=para(page,body,X+221,y-2,regular,9,textW,2,10,/hold|not |open|pending|missing|unverified/i.test(status)?darkAmber:accent);
    validationShort ||=val.short;
    if(val.short||fit(title,bold,9.1,208)!==title)pending.push(['Validation / '+title,[body]]);
    y-=rowH;
@@ -435,30 +700,54 @@ export async function controllerMemoPdf(model){
    for(const c of checks.slice(LIMIT.checks))pending.push(['Validation / '+headerText(c?.label??c?.title),[headerText(c?.status)+' / '+text(c?.detail)]]);
   }
   if(validationShort)y=note(page,'Some validation details are abbreviated; consult the detailed workpaper.',y,regular);
-  const reviewRows=issues.slice(0,LIMIT.issues).map((issue,i)=>({
+  const legacyRequests=issues.slice(0,LIMIT.issues).map((issue,i)=>({
    id:String(i+1).padStart(2,'0'),
    role:text(issue?.owner)||'Owner not assigned',
    request:financeText(issue?.presentation?.action??issue.nextStep??issue.nextAction??issue.question??issue.evidenceNeeded)
   })).filter(r=>r.request);
+  const investigations=list(model.workPlan?.investigations).filter(i=>i.band<2);
+  const reviewRows=model.workPlan?investigations.slice(0,LIMIT.actions).map((t,i)=>({
+   id:String(i+1).padStart(2,'0'),
+   role:t.proposedRole,
+   request:financeText((t.title?t.title+'. ':'')+t.evidenceRequests.join(' ')+(t.periods.length?' Periods: '+t.periods.join(', ')+'.':'')+
+    (guidance?.requests.find(r=>r.id===t.id)?.status==='Request drafted; not sent'?' Drafted locally; not sent.':''))
+  })):legacyRequests;
+  if(model.workPlan&&investigations.length>LIMIT.actions){
+   pending.push(['Additional scoped evidence requests',investigations.slice(LIMIT.actions).map(t=>t.proposedRole+': '+t.evidenceRequests.join(' ')+(t.periods.length?' Periods: '+t.periods.join(', ')+'.':''))]);
+  }
   const outstanding=list(model.outstanding).filter(x=>text(x));
+  if(guidance?.magnitude){
+   const o=guidance.magnitude, loc=o.sourceRefs.map(r=>r.period+', page '+r.page+', row '+r.row).join('; ');
+   pending.push(['Scale of the current decision',[o.text,'Source: '+loc+'. Opening value: same monthly statement. This is not a materiality threshold or a return.']]);
+  }
+  const journal=list(model.localInvestigationRecords);
+  if(journal.length)pending.push(['Local investigation activity',journal.map(r=>{
+    const t=investigations.find(t=>t.id===r.taskId);
+    return (t?.question??'Investigation action')+' '+r.status+' Covers '+r.obligationIds.length+' underlying '+(r.obligationIds.length===1?'obligation':'obligations')+' in '+r.periods.join(', ')+'.';
+   }).concat('The workpaper and evidence index identify each underlying obligation and local rationale. No evidence receipt or acceptance was recorded.')]);
+
 
   if(y>160){
-   y-=5;draw(page,'Evidence requests before approval',X,y,bold,11,teal);y-=17;
+   y-=5;draw(page,'Evidence requests before approval',X,y,bold,11,accent);y-=17;
    if(!reviewRows.length){
     draw(page,'No prioritized request supplied. Review the workpaper and identify an accountable reviewer.',X,y,regular,9,muted);
+    y-=13;
    }
    let shown=0;
    for(const r of reviewRows){
     const roles=wrapped(r.role,bold,8.8,144),req=wrapped(r.request,regular,9,AREA-199);
     const h=Math.max(roles.length,req.length)*10.7+5;
     if(y-h<138)break;
-    draw(page,r.id,X,y,bold,8.5,teal);
+    draw(page,r.id,X,y,bold,8.5,accent);
     roles.forEach((v,i)=>draw(page,v,X+29,y-i*10.7,bold,8.8,ink));
     req.forEach((v,i)=>draw(page,v,X+190,y-i*10.7,regular,9,ink));
     y-=h;shown++;
    }
    if(shown<reviewRows.length){
-    if(y>=135)draw(page,'Remaining complete requests: see the decision appendix.',X,y,regular,8.8,teal);
+    if(y>=135){
+     draw(page,'See the appendix for the remaining requests.',X,y,regular,8.8,accent);
+     y-=12;
+    }
     pending.push(['Remaining evidence requests',reviewRows.slice(shown).map(x=>x.id+' / '+x.role+': '+x.request)]);
    }
   }else if(reviewRows.length)pending.push(['Prioritized evidence requests',reviewRows.map(x=>x.id+' / '+x.role+': '+x.request)]);
@@ -469,13 +758,13 @@ export async function controllerMemoPdf(model){
   }
   rule(page,123);
   para(page,text(model.limitation)||DEFAULT_LIMIT,X,112,bold,8.5,AREA,2,10,muted);
-  draw(page,'REVIEW CONTROL  /  APPROVAL OUTSTANDING',X,85,bold,8.5,teal);
+  draw(page,'REVIEW CONTROL  /  APPROVAL OUTSTANDING',X,85,bold,8.5,accent);
   draw(page,'Reviewer: __________________________   Date: ____________',X,67,regular,8.1,ink);
   draw(page,'Disposition: _____________________________________',X+359,67,regular,8.1,ink);
   draw(page,'Controller approval: __________________   Date: ____________',X,53,regular,8.1,ink);
  }
  if(pending.length)renderAppendix(pdf,pending,regular,bold);
  const total=pdf.getPageCount();
- pdf.getPages().forEach((page,i)=>draw(page,String(i+1).padStart(2,'0')+' / '+String(total).padStart(2,'0'),R-37,26,bold,8.8,teal));
+ pdf.getPages().forEach((page,i)=>draw(page,String(i+1).padStart(2,'0')+' / '+String(total).padStart(2,'0'),R-37,26,bold,8.8,accent));
  return pdf.save({useObjectStreams:false});
 }

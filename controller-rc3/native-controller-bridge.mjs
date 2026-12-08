@@ -1,3 +1,5 @@
+import {buildControllerEditorial} from './controller-editorial.mjs';
+import {buildGuidedReport} from './guided-report.mjs';
 const toolbar=document.getElementById('cg-close-downloads');
 if(toolbar){
  const button=document.createElement('button');button.type='button';button.id='cg-close-native-pdf';button.className='primary';button.textContent='Download Controller memo (.pdf)';button.disabled=true;
@@ -13,7 +15,7 @@ if(toolbar){
  let busy=false;
  const model=(includeReporting=false)=>{try{return typeof globalThis.closeguardControllerPdfModel==='function'?globalThis.closeguardControllerPdfModel(includeReporting):null;}catch{return null;}};
  function update(){
-  const eligible=!!model();
+  const eligible=!!model()&&!!globalThis.closeguardWorkPlan?.()?.artifactModel;
   if(button.disabled!==(busy||!eligible))button.disabled=busy||!eligible;
   if(detail.disabled!==(busy||!eligible))detail.disabled=busy||!eligible;
   const old=document.getElementById('cg-close-brief');if(old&&!old.hidden)old.hidden=true;
@@ -26,25 +28,27 @@ if(toolbar){
  async function generate(supplement=false){
   const snapshot=model();if(!snapshot||busy)return;const before=JSON.stringify(snapshot);busy=true;update();status.hidden=false;status.textContent=supplement?'Preparing the memo evidence index…':'Preparing the native Controller PDF…';
   try{
-   const full=model(true);
-   if(!full?.reporting)throw Error('Trusted reporting evidence is unavailable. The original workpaper remains available.');
-   const {reporting,...presentation}=full;
-   const [{controllerMemoPdf},{buildControllerIntelligence},{reportingPolicy}]=await Promise.all([
-     import('./controller-memo-pdf.mjs'),import('./controller-intelligence.mjs'),import('./controller-reporting-policy.mjs')
-   ]);
-   const trustedRows=new Map(reporting.typedRows);
-   const intelligence=buildControllerIntelligence({
-     ...presentation,reportPeriods:reporting.reportPeriods,queue:reporting.queue
-   },{
-     financialDisposition:reporting.financialDisposition,semanticHolds:reporting.semanticHolds,
-     directPdf:reporting.directPdf,evidenceReady:reporting.evidenceReady,sourceCoverage:reporting.sourceCoverage,policy:reportingPolicy,trustedRow:id=>trustedRows.get(id)
-   });
+   const unit=globalThis.closeguardWorkPlan?.();
+   if(!unit?.artifactModel||!unit.reporting)throw Error('The current evidence and work plan are not ready. Reopen the statement review.');
+   const {plan,reporting:intelligence}=unit, full=model(true);
+   const presentation=unit.artifactModel;
+   const logFor=p=>globalThis.closeguardInvestigationActions?.get(p)??null;
+   const closeLog=logFor(plan), closeLogSnapshot=JSON.stringify(closeLog);
+   const guidance=buildGuidedReport(unit,closeLog);
+   const revision=plan.revision;
+   const editorial=buildControllerEditorial(unit,closeLog);
+   if(!editorial||editorial.revision!==revision)throw Error('The reporting basis is unavailable for this review revision.');
+   const {controllerMemoPdf}=await import('./controller-memo-pdf.mjs');
+   const nativeModel={...presentation,preparedBy:snapshot.preparedBy,workPlan:plan,editorial,intelligence,narrative:unit.words,guidance,localInvestigationRecords:closeLog?.records??[]};
+   const rawPdf=supplement?null:await controllerMemoPdf(nativeModel);
+   if(JSON.stringify(model(true))!==JSON.stringify(full)||JSON.stringify(model())!==before||JSON.stringify(logFor(globalThis.closeguardWorkPlan?.()?.plan))!==closeLogSnapshot)throw Error('The statement or review changed. Reopen Deliver and retry.');
+   const artifact=globalThis.closeguardPlanDownload?.(supplement?'memo-evidence-index':'native-controller-pdf',revision,supplement?'export-evidence-index':'prepare-draft');
+   if(!artifact)throw Error('The work plan changed. Open the new recommendation and retry.');
    const bytes=supplement?JSON.stringify({
      format:'cg-memo-evidence-index-v1',sourceFingerprint:presentation.sourceFingerprint,
      workpaperId:presentation.workpaperId,draft:presentation.draft,validation:presentation.validation,
-     intelligence
-   },null,2)+'\n':await controllerMemoPdf({...presentation,intelligence});
-   if(JSON.stringify(model(true))!==JSON.stringify(full)||JSON.stringify(model())!==before)throw Error('The statement or review changed. Reopen Deliver and retry.');
+     intelligence,workPlan:plan,editorial,guidance,localInvestigationRecords:closeLog?.records??[],artifact
+   },null,2)+'\n':rawPdf;
    if(supplement){
     download(bytes,'closeguard-memo-evidence-index.json','application/json');
     status.textContent='Memo evidence index downloaded. Keep it with the authorized workpaper.';
@@ -61,6 +65,7 @@ if(toolbar){
  const observer=new MutationObserver(update);
  for(const id of ['cg-close-status','cg-close-downloads','pdfStatus','cg-close-history','cg-close-period']){const x=document.getElementById(id);if(x){observer.observe(x,{attributes:true,childList:true,subtree:true,characterData:true});x.addEventListener('change',update);}}
  document.addEventListener('closeguard-pdf-admitted',update);
+ document.addEventListener('closeguard-workplan',update);
  window.addEventListener('load',update);
  update();
 }

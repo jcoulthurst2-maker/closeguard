@@ -170,18 +170,23 @@ function sheetXml(rows, options = {}) {
     const banner = options.banner && rowNo < heading && finalColumn!=='A' &&
       typeof row[0]==='string' && row.slice(1).every(v=>v==null);
     if(banner)banners.push('A'+rowNo+':'+finalColumn+rowNo);
+    const linked=options.legend && row.length===1 && typeof row[0]==='string' &&
+      options.links?.some(v=>v.ref==='A'+rowNo);
+    if(linked)banners.push('A'+rowNo+':C'+rowNo);
     let lines = 1;
     const cells = [];
     for (let j = 0; j < row.length; j++) {
       const value = row[j];
       if (value == null) continue;
       const ref = cellColumn(j) + rowNo;
-      const rendered = String(value)+(options.legend&&rowNo===3&&j===0?
-        ' Tab guide: green = Controller review; blue = accounting schedules; gray = supporting evidence.':'');
+      const rendered = String(value);
       if (rendered.length > 32767) throw new Error('A spreadsheet cell exceeds 32,767 characters.');
       widths[j] = (options.widths ?? [])[j] ?? Math.max(widths[j] || 12, Math.min(68, rendered.length + 3));
-      if (!header && !banner && typeof value === 'string') lines = Math.max(lines, rendered.split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(l.length / Math.max(6,widths[j]-4))),0));
-      const styleNo = header||banner&&rowNo===1 ? 1 : banner ? 5 : typeof value === 'number' ? unitFor(j) : options.cover&&j===0 ? 5 : 4;
+      if (!header && !banner && !linked && typeof value === 'string') lines = Math.max(lines, rendered.split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(l.length / Math.max(6,widths[j]-4))),0));
+      const overviewMoney=options.legend&&rowNo>heading&&typeof value==='number'&&unitFor(j)===2;
+      const styleNo = header ? 1 : banner&&rowNo===1 ? (options.legend?6:1) : banner ? 5 :
+        linked?8:overviewMoney&&(j===9||j===10)?7 :
+        typeof value === 'number' ? unitFor(j) : options.cover&&j===0 ? 5 : 4;
       const style = ' s="' + styleNo + '"';
       if (typeof value === 'number') {
         if (!Number.isFinite(value)) throw new Error('Workpaper requires a finite number.');
@@ -192,7 +197,7 @@ function sheetXml(rows, options = {}) {
         cells.push('<c r="' + ref + '"' + style + ' t="inlineStr"><is><t xml:space="preserve">' + inline(rendered) + '</t></is></c>');
       } else throw new Error('Unsupported workpaper cell type.');
     }
-    data.push('<row r="' + rowNo + '" ht="' + (header?(options.headerHeight??29):banner?(rowNo===1?27:24):Math.min(240,Math.max(17,lines*15+4))) + '" customHeight="1">' + cells.join('') + '</row>');
+    data.push('<row r="' + rowNo + '" ht="' + (header?(options.headerHeight??29):banner?(rowNo===1?(options.legend?39:27):(options.bannerHeights?.[rowNo]??(options.legend?35:24))):Math.min(240,Math.max(options.legend?23:17,lines*15+4))) + '" customHeight="1">' + cells.join('') + '</row>');
   }
   const freezeCols=options.freezeCols??0;
   const anchor=cellColumn(freezeCols)+(heading+1);
@@ -201,13 +206,15 @@ function sheetXml(rows, options = {}) {
     (options.tabColor||options.fitPrintWidth?'<sheetPr>'+
       (options.tabColor?'<tabColor rgb="'+options.tabColor+'"/>':'')+
       (options.fitPrintWidth?'<pageSetUpPr fitToPage="1"/>':'')+'</sheetPr>':'')+
-    '<sheetViews><sheetView workbookViewId="0" showGridLines="0"'+(options.active?' tabSelected="1"':'')+
+    '<sheetViews><sheetView workbookViewId="0" showGridLines="0"'+(options.active?' tabSelected="1"':'')+(options.legend?' zoomScale="85"':'')+
     '><pane '+(freezeCols?'xSplit="'+freezeCols+'" ':'')+'ySplit="'+heading+'" topLeftCell="'+anchor+'" activePane="'+pane+'" state="frozen"/>'+
     '<selection pane="'+pane+'" activeCell="'+anchor+'" sqref="'+anchor+'"/></sheetView></sheetViews>' +
     (widths.length ? '<cols>' + widths.map((w,i) => '<col min="' + (i+1) + '" max="' + (i+1) + '" width="' + w + '" customWidth="1"/>').join('') + '</cols>' : '') +
     '<sheetData>' + data.join('') + '</sheetData>' +
-    (options.filter && rows.length > heading ? '<autoFilter ref="A'+heading+':'+finalColumn+rows.length+'"/>' : '') +
+    (options.filter && rows.length > heading ? '<autoFilter ref="A'+heading+':'+finalColumn+(options.filterEnd??rows.length)+'"/>' : '') +
     (banners.length?'<mergeCells count="'+banners.length+'">'+banners.map(ref=>'<mergeCell ref="'+ref+'"/>').join('')+'</mergeCells>':'')+
+    (options.links?.length?'<hyperlinks>'+options.links.map(({ref,sheet})=>
+      '<hyperlink ref="'+xml(ref)+'" location="'+xml("'"+sheet.replace(/'/g,"''")+"'!A1")+'" display="'+xml(sheet)+'"/>').join('')+'</hyperlinks>':'')+
     '<pageMargins left="0.35" right="0.35" top="0.5" bottom="0.5" header="0.2" footer="0.2"/>'+
     (options.fitPrintWidth?'<pageSetup paperSize="1" orientation="landscape" fitToWidth="1" fitToHeight="0"/>'+
       '<headerFooter><oddFooter>&amp;LStatement review only&amp;RPage &amp;P of &amp;N</oddFooter></headerFooter>':'')+
@@ -215,19 +222,24 @@ function sheetXml(rows, options = {}) {
 }
 const styles = prolog + '<styleSheet xmlns="' + NS + '">' +
   '<numFmts count="2"><numFmt numFmtId="164" formatCode="#,##0.00;[Red](#,##0.00);0.00"/><numFmt numFmtId="165" formatCode="#,##0.00########;[Red](#,##0.00########);0.00"/></numFmts>' +
-  '<fonts count="3"><font><sz val="11"/><color rgb="FF173242"/><name val="Calibri"/></font>'+
+  '<fonts count="5"><font><sz val="11"/><color rgb="FF1A2236"/><name val="Calibri"/></font>'+
   '<font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'+
-  '<font><b/><sz val="11"/><color rgb="FF173242"/><name val="Calibri"/></font></fonts>' +
+  '<font><b/><sz val="11"/><color rgb="FF392565"/><name val="Calibri"/></font>'+
+  '<font><b/><sz val="16"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>'+
+  '<font><u/><sz val="11"/><color rgb="FF392565"/><name val="Calibri"/></font></fonts>' +
   '<fills count="4"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>'+
-  '<fill><patternFill patternType="solid"><fgColor rgb="FF184454"/><bgColor indexed="64"/></patternFill></fill>'+
-  '<fill><patternFill patternType="solid"><fgColor rgb="FFE7EFF2"/><bgColor indexed="64"/></patternFill></fill></fills>' +
+  '<fill><patternFill patternType="solid"><fgColor rgb="FF1A2236"/><bgColor indexed="64"/></patternFill></fill>'+
+  '<fill><patternFill patternType="solid"><fgColor rgb="FFF0ECFA"/><bgColor indexed="64"/></patternFill></fill></fills>' +
   '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>' +
   '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-  '<cellXfs count="6"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>'+
+  '<cellXfs count="9"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top"/></xf>'+
   '<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>'+
   [164,165].map(n=>'<xf numFmtId="'+n+'" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top"/></xf>').join('')+
   '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'+
-  '<xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf></cellXfs>' +
+  '<xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>'+
+  '<xf numFmtId="0" fontId="3" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center" indent="1" wrapText="1"/></xf>'+
+  '<xf numFmtId="164" fontId="2" fillId="3" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="top"/></xf>'+
+  '<xf numFmtId="0" fontId="4" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment vertical="center"/></xf></cellXfs>' +
   '<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>';
 
 export function workbook(sheets) {
@@ -252,14 +264,14 @@ export function workbook(sheets) {
   const types = prolog + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + overrides + '</Types>';
   const overview=sheets.findIndex(s=>s.name==='Controller overview');
   const active=Math.max(0,overview);
-  const controllerTabs=new Set(['Controller overview','Resolution tracker','Exceptions','Required evidence holds']);
+  const controllerTabs=new Set(['Controller overview','Controller decisions','Evidence requests','Resolution tracker','Exceptions','Required evidence holds']);
   const accountingTabs=new Set(['Rollforward','Activity','Running cash','Daily checks','Statement controls','Control comparison','YTD checks','Signed gross detail','Cash and continuity']);
   const presentation=(name,i)=>({
     active:i===active,legend:i===overview,fitPrintWidth:i===overview||name==='Review cover',
-    ...(i===overview?{headerHeight:52,freezeCols:1,widths:[11,13,13,13,13,13,12,13,13,13,12,11,11,29]}:
+    ...(i===overview?{headerHeight:52,freezeCols:1,widths:[13,20,19,20,20,16,16,17,20,20,17,12,12,30]}:
       name==='Resolution tracker'?{freezeCols:2,widths:[13,23,20,23,42,32,39,42,38,27,24,37,17,12,24,16]}:{}),
     banner:name==='Controller overview'||name==='Resolution tracker'||name==='Rollforward',
-    tabColor:overview<0?null:controllerTabs.has(name)?'FF157457':accountingTabs.has(name)?'FF25649D':'FF697783'
+    tabColor:overview<0?null:controllerTabs.has(name)?'FF5F42A4':accountingTabs.has(name)?'FF26344F':'FF647184'
   });
   const wb = prolog + '<workbook xmlns="' + NS + '" xmlns:r="' + REL + '"><bookViews><workbookView activeTab="'+active+'" firstSheet="0"/></bookViews><sheets>' +
     sheets.map(({name},i) => '<sheet name="' + inline(name) + '" sheetId="' + (i+1) + '" r:id="rId' + (i+1) + '"/>').join('') +
@@ -272,7 +284,7 @@ export function workbook(sheets) {
   const rootRels = prolog + '<Relationships xmlns="' + PKG + '"><Relationship Id="rId1" Type="' + REL + '/officeDocument" Target="xl/workbook.xml"/></Relationships>';
   return zip([['[Content_Types].xml',types],['_rels/.rels',rootRels],['xl/workbook.xml',wb],
     ['xl/_rels/workbook.xml.rels',workbookRels],['xl/styles.xml',styles],
-    ...sheets.map(({name,rows,options},i) => ['xl/worksheets/sheet' + (i+1) + '.xml',sheetXml(rows,{...options,...presentation(name,i)})])]);
+    ...sheets.map(({name,rows,options},i) => ['xl/worksheets/sheet' + (i+1) + '.xml',sheetXml(rows,{...options,links:options?.links?.filter(v=>names.has(v.sheet.toLowerCase())&&/^A[1-9]\d*$/.test(v.ref)),...presentation(name,i)})])]);
 }
 
 // Review backup replays only original/history. Computed evidence still belongs

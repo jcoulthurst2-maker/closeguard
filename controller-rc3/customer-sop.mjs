@@ -81,6 +81,7 @@ function download(receipt){
 }
 function refreshContext(){
  const r=active?.packet===original?active.receipt:null;
+ globalThis.closeguardPlanSop?.(original,r?{org:r.org,version:r.version,role:ROUTES[r.owner],key:r.key}:null);
  for(const block of [pContext,rContext,eContext]){
   if(!r){block.hidden=true;block.replaceChildren();continue;}
   if(block.dataset.run===r.org+':'+r.key&&block.firstChild){block.hidden=false;continue;}

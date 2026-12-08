@@ -18,6 +18,57 @@
   let api=null, state=null, packet=null, notes=[], sourceDigest=null, excMap=new Map(), diagnostics=[];
   let controlKey=null, controlDigest=null;
   let records=[], holds=[], evidenceReady=false;
+  let planService=null, guidedReport=null, controllerEditorial=null, selectionRevision=null, sourceEpoch=0, noteEpoch=0, liveSop=null, liveLedger=null;
+  const planEvent=(mode,problem)=>document.dispatchEvent(new CustomEvent('closeguard-workplan',{detail:{mode,problem}}));
+  function compilePlan(){
+    if(!planService)return;
+    const attempt=pdfAttempt(), f=financial();
+    const trusted=typeof getTrustedPdfIdentity==='function'?getTrustedPdfIdentity(original):null;
+    const identities=[...new Set((trusted?.documents??[]).filter(d=>d.accountIdentityStatus==='masked-source-token'||d.accountIdentityStatus==='synthetic-fixture').map(d=>d.accountIdentity))];
+    const scope={tenant:'local-browser',account:identities.length===1?identities[0]:(trusted?'source-set:'+trusted.documents.map(x=>x.documentSha256).join(':'):'unverified'),
+      currency:'USD'};
+    const latestNotes=Object.fromEntries(notes.filter(n=>noteApplies(n,excMap.get(n.id))).map(n=>[n.id,n.disposition]));
+    const sop=liveSop?.packet===original?liveSop.data:null, ledger=liveLedger?.packet===original?liveLedger.data:null;
+    const scopeKey=JSON.stringify([sourceEpoch,noteEpoch,attempt.status,f.status,evidenceReady,controlKey,sop,ledger]);
+    if(planService.isCurrentKey(scopeKey))return;
+    const full=closeguardControllerPdfModel(true);
+    planService.begin({loaded:!!state,intake:attempt.status,financial:f.status,evidenceReady,model:full,scope,
+      engine:[RELEASE,MODEL_VERSION,RULE_VERSION],rows:full?(original?.events??[]):[],effectiveCategories:(result?.all??[]).map(e=>[e.id,e.category]),
+      notes,activeNotes:latestNotes,sop,ledger,authority:{memo:Boolean(full),statementExport:finalAllowed(),
+       draftWorkpaper:draftHoldsAllowed(),ledgerVerification:'not independently authenticated',closeApproval:'not authorized',posting:'prohibited'}},scopeKey);
+  }
+  const currentPlan=()=>planService?.get()??null;
+  function noteScope(){selectionRevision=currentPlan()?.plan.revision??null;}
+  function workPermission(action,target=null,details=null,revision=currentPlan()?.plan.revision){
+    const d=planService?.authorize(action,target,details,revision);
+    if(!d?.accepted)text('message',d?.reason??'The review plan is not current. Reopen the statement review and try again.');
+    return d;
+  }
+  Object.defineProperty(window,'closeguardWorkPlan',{value:currentPlan,writable:false,configurable:false});
+  Object.defineProperty(window,'closeguardOpenInvestigation',{value:(revision,target)=>{
+    compilePlan();const p=workPermission('open-investigation',target,null,revision);
+    if(p?.accepted)planService.receipt(p);
+    return Boolean(p?.accepted);
+  },writable:false,configurable:false});
+  Object.defineProperty(window,'closeguardPlanMode',{value:()=>planService?.mode()??'preparing',writable:false,configurable:false});
+  Object.defineProperty(window,'closeguardPlanDownload',{value:(type,revision,action)=>{
+    compilePlan();
+    const p=workPermission(action,null,null,revision);
+    if(!p?.accepted)return null;
+    const proof=planService.completeArtifact(type,revision,!!closeguardControllerPdfModel()&&
+      (action!=='export-statement-workpaper'||finalAllowed()));
+    if(proof)planService.receipt(p);
+    return proof;
+  },writable:false,configurable:false});
+  const provide=(kind)=>(packet,data)=>{
+    if(packet!==original)return;
+    if(kind==='sop')liveSop={packet,data:data?structuredClone(data):null};
+    else liveLedger={packet,data:data?structuredClone(data):null};
+    compilePlan();
+  };
+  Object.defineProperty(window,'closeguardPlanSop',{value:provide('sop'),writable:false,configurable:false});
+  Object.defineProperty(window,'closeguardPlanLedger',{value:provide('ledger'),writable:false,configurable:false});
+  new MutationObserver(compilePlan).observe($('pdfStatus'),{attributes:true,attributeFilter:['data-intake-state']});
   const financial=()=>api?.buildFinancialValidation({
     sourceMode:directPdfQualification.get(original),
     sourceDisposition:typeof getTrustedFinancialDisposition==='function'?getTrustedFinancialDisposition(original):null,
@@ -246,7 +297,7 @@
       const item=el('li',''),p=el('span',hold?'Required hold':'Check or note'),b=el('button','');
       const detail=el('small',[basis,month,page?'PDF page '+page:null,copy.next].filter(Boolean).join(' · '));
       p.className='cg-priority';b.type='button';b.dataset.exceptionId=key;b.dataset.priorityBasis=basis;b.dataset.nextAction=copy.next;b.append(el('strong',copy.lead),detail);
-      b.addEventListener('click',()=>{id('exceptions').value=key;showException();const target=id('exception');target.tabIndex=-1;target.focus();});
+      b.addEventListener('click',()=>{id('exceptions').value=key;noteScope();showException();const target=id('exception');target.tabIndex=-1;target.focus();});
       item.append(p,b);u.append(item);
     });queueNode.append(u);
     if(queue.length>20)queueNode.append(el('p','First 20 of '+queue.length+' items are shown. Use the full exception selector to inspect the rest.'));
@@ -335,7 +386,7 @@
     const pinned=packet;
     digest(key).then(value=>{
       if(packet!==pinned||controlKey!==key)return;
-      controlDigest=value;showException();renderNotes();setCloseStatus();
+      controlDigest=value;showException();renderNotes();setCloseStatus();compilePlan();
     }).catch(()=>{if(packet===pinned&&controlKey===key)text('message','Control note recording is unavailable: the review state could not be fingerprinted.');});
   }
   function setCloseStatus(){
@@ -378,6 +429,7 @@
     const same=packet===original;
     const before=id('period').value;
     if(!same){
+      sourceEpoch++;selectionRevision=null;liveSop=liveLedger=null;
       packet=original;notes=[];sourceDigest=null;controlKey=null;controlDigest=null;id('note').value='';id('review-import').value='';
       technical.hidden=true;technical.open=false;technicalText.textContent='';
       id('exceptions').value='';text('message','');
@@ -401,9 +453,9 @@
       updateControlContext(effectiveEvents);
       id('period').replaceChildren(option('all','All loaded months'),...(state?.periods||[]).map(p=>option(p.period,p.period)));
       if(same&&state?.periods.some(p=>p.period===before))id('period').value=before;
-      redraw();
+      redraw();compilePlan();
     }catch(_){
-      state=null;records=[];holds=[];evidenceReady=false;excMap=new Map();controlKey=null;controlDigest=null;redraw();
+      state=null;records=[];holds=[];evidenceReady=false;excMap=new Map();controlKey=null;controlDigest=null;redraw();compilePlan();
       text('status','Controller workpaper could not be generated. Final Excel and CSV exports are blocked; the raw backup remains available.');
     }
   }
@@ -425,8 +477,24 @@
     return rows.map(r=>[p.period,...r]);
   }
   function sheetList(draft=false){
+    const unit=currentPlan();if(!unit?.plan)throw Error('The prepared work plan is not available.');
+    const plan=unit.plan, workLog=globalThis.closeguardInvestigationActions?.get(plan)??null;
+    const guidance=guidedReport?.(unit,workLog);
     const periods=draft?state.periods:selectedPeriods(), exceptions=draft?[...excMap.values()]:visibleExceptions(), periodSet=new Set(periods.map(p=>p.period));
     const postingLimit='Statement only. No independent GL verification, posting, or Controller approval.';
+    // The decision layer consumes the same case-wide editorial plan as the
+    // memo. A filtered statement workbook retains its selected-period scope.
+    const editorial=periods.length===state.periods.length?controllerEditorial?.(unit,workLog):null;
+    const ctl=editorial?.executive;
+    const preparedBy=document.querySelector('#cg-prepared-by')?.value?.trim().slice(0,90)||null;
+    const cite=r=>r.period+' / p. '+r.page+(r.row?', row '+r.row:'');
+    const reportLinks=[
+      ...(editorial?.topics?.length?['Controller decisions']:[]),
+      ...(editorial?.approval.requests.length?['Evidence requests']:[]),
+      'Resolution tracker','Rollforward','Activity',
+      ...(periods.some(p=>(p.report.components||p.report.comparisons||p.comparisons||[]).length)?['Control comparison']:[]),'Source manifest'
+    ];
+
     const inputIdentity=typeof getTrustedPdfIdentity==='function'?getTrustedPdfIdentity(original):null;
     const docKinds=new Set(inputIdentity?.documents.map(d=>d.accountIdentityStatus)??[]);
     const accountBasis=docKinds.size===1&&docKinds.has('masked-source-token')?
@@ -571,13 +639,37 @@
     for(const e of tracker)trackerCounts.set(e.period,(trackerCounts.get(e.period)??0)+1);
     sheets.push({name:'Controller overview',rows:[
       [draft?'Controller overview | Draft for review':'Controller overview | Statement review'],
-      [financial().summary+(draft&&holds.length?' '+holds.length+' evidence '+(holds.length===1?'item remains':'items remain')+' open.':'')+' '+postingLimit],
-      ['Next: use Resolution tracker to obtain missing evidence. Use Rollforward and Activity to check the amounts.'],
+      [ctl?[ctl.periodText,ctl.status,ctl.bridge?.text??ctl.summary,ctl.scopeNotice].filter(Boolean).join('\n'):
+        'Selected statement period: '+periods.map(p=>p.period).join(', ')+'. '+financial().summary],
+      [ctl?[
+        ...(editorial.topics.length?['First decision: '+editorial.topics[0].title+'. '+(editorial.topics[0].action??'See Controller decisions for the supporting evidence.')]:[]),
+        ctl.boundary,preparedBy?'Prepared by: '+preparedBy:null
+      ].filter(Boolean).join('\n'):postingLimit],
       ['Period','Opening USD','Signed deposits USD','Signed withdrawals USD','Transfers / exchanges USD','Income USD','Signed fees USD','Valuation change USD','Calculated close USD','Reported close USD','Variance USD','Required evidence holds','Period-specific actions','Disposition'],
       ...periods.map(p=>[p.period,...['opening','deposits','withdrawals','transfers','income','fees','market','calculated','closing','variance'].map(k=>moneyCell(p.report[k])),
         holds.filter(h=>h.period===p.period).length,trackerCounts.get(p.period)??0,
-        holds.some(h=>h.period===p.period)?'Evidence open; retain as draft.':'Statement scope only; GL and approval outstanding.'])
+        holds.some(h=>h.period===p.period)?'Evidence open; retain as draft.':'Statement scope only; GL and approval outstanding.']),
+      [null],
+      ...reportLinks.map(name=>[name])
     ]});
+    if(editorial?.topics.length){
+      sheets.push({name:'Controller decisions',rows:[
+        ['Decision','Financial question','What the statement establishes','What is not established','Controller follow-up','Primary source','Evidence requests'],
+        ...editorial.topics.map(t=>[t.ordinal+'. '+t.title,t.purpose,t.paragraph,t.uncertainty,t.action,t.shortLocator,
+          editorial.approval.requests.filter(r=>r.topicIds.includes(t.id)).map(r=>r.id).join(', ')||null])
+      ]});
+    }
+    if(editorial?.approval.requests.length){
+      sheets.push({name:'Evidence requests',rows:[
+        ['Request','Proposed role only','Independent evidence to obtain','Period','Underlying obligation','Hold ID','Exact requirement','Source location'],
+        ...editorial.approval.requests.flatMap(r=>[
+          [r.id,r.role,r.document,r.periods.join(', ')],
+          ...r.scopedPredicates.flatMap(pr=>pr.uses.flatMap(use=>(use.sourceRefs.length?use.sourceRefs:[null]).map(ref=>[
+            r.id,pr.role,null,use.period,use.obligationId,use.holdId,pr.wording,ref?cite(ref):null
+          ])))
+        ])
+      ]});
+    }
     sheets.push({name:'Resolution tracker',rows:[
       ['Exception resolution tracker'],
       ['Role suggestions are not appointments. Confirm an actual assignee, due date, evidence and approval outside this workbook.'],
@@ -591,12 +683,18 @@
       })
     ]});
     const narrativeWidths={'Required evidence holds':[13,25,30,64,64,53,67,59,60,51,20,18,23,16,38],Exceptions:[13,24,25,22,65,62,62,50,57,52],
-      'Review log':[31,26,25,37,68],'Controller overview':[17,20,20,20,21,20,18,20,20,20,18,19,19,44],
+      'Review log':[31,26,25,37,68],'Controller decisions':[34,33,68,49,54,29,19],
+      'Evidence requests':[12,27,67,15,46,46,69,27],'Controller overview':[17,20,20,20,21,20,18,20,20,20,18,19,19,44],
       'Resolution tracker':[17,27,26,27,58,50,53,56,56,34,30,48,22,16,38,23],Activity:[13,23,16,15,16,9,9,61,24,24,19,19,17,17,42,65,65,46]};
     for(const sh of sheets){
       const cover=sh.name==='Review cover',roll=sh.name==='Rollforward';
       sh.options={heading:roll||['Controller overview','Resolution tracker'].includes(sh.name)?4:1,filter:!cover,cover,widths:cover?[39,78]:narrativeWidths[sh.name],
         money:roll?sh.rows[3].map((_,i)=>i).slice(1).filter(i=>!/(?:count|rows|checks)/i.test(sh.rows[3][i])):undefined};
+      if(sh.name==='Controller overview'){
+        sh.options.filterEnd=periods.length+4;
+        sh.options.links=reportLinks.map((name,n)=>({ref:'A'+(6+periods.length+n),sheet:name}));
+        sh.options.bannerHeights={2:65,3:65};
+      }
     }
     const safeFormulas={
       'Controller overview':{8:[2,3,4,5,6,7,8],10:[9,-10]},
@@ -620,12 +718,44 @@
     }
     // Reader order only. Keep all worksheet names, cell coordinates and
     // formula references intact; detailed source and control tables stay visible.
-    const readingOrder=['Controller overview','Resolution tracker','Required evidence holds','Exceptions',
+    const readingOrder=['Controller overview','Controller decisions','Evidence requests','Resolution tracker','Required evidence holds','Exceptions',
       'Rollforward','Activity','Cash and continuity','Statement controls','Control comparison','Running cash','Daily checks',
       'YTD checks','Signed gross detail','Source manifest','Financial source fields','Financial observations',
       'Statement wording checks','Supplemental checks','Evidence decisions','Review log','Review cover'];
     const rank=new Map(readingOrder.map((name,n)=>[name,n]));
-    return sheets.sort((a,b)=>(rank.get(a.name)??readingOrder.length)-(rank.get(b.name)??readingOrder.length));
+    const ordered=sheets.sort((a,b)=>(rank.get(a.name)??readingOrder.length)-(rank.get(b.name)??readingOrder.length));
+    ordered.push({name:'Work plan',rows:[
+      ['Prepared review','Controller guidance','Supporting detail','Status'],
+      ['Plan revision',plan.revision],
+      ['Scope',plan.periods.map(p=>p.period).join(', '),draft?'All loaded months':'Downloaded schedule filter: '+fileScope()],
+      ['Next decision',guidance?.nextStep??plan.recommended.rationale, guidance?.magnitude?.text??null],
+      ['Investigation progress',guidance?.status??null,workLog?.journalError??null],
+      ['Required evidence holds',plan.counts.holds,'Open actions and evidence are distinct.','Local notes do not release holds.'],
+      ['Independent GL and Controller review','Not authorized or substantiated by this workbook.'],
+      ['Investigation','Decision to make','Required underlying reference','Review status','Proposed role only','Evidence request','Period / locator'],
+      ...plan.investigations.flatMap(t=>[
+        [t.id,[t.title,t.question,t.interpretation].filter(Boolean).join('\n'),null,guidance?.requests.find(r=>r.id===t.id)?.status??'Separate follow-up',t.proposedRole,t.evidenceRequests.join(' '),t.periods.join(', ')],
+        ...t.checklist.map(i=>[null,null,i.id,i.localReview??'Evidence not yet verified',null,null,
+          i.sourceRefs.map(r=>r.period+' / p. '+r.page+' row '+r.row).join('; ')||i.period])])
+    ]});
+    ordered.push({name:'Report claims',rows:[['Report claim ID','Status','Report sentence','Required caveat','Source or calculation basis'],
+      ...plan.claims.map(c=>[c.id,c.epistemic,c.text,c.caveat,c.basis.join(' | ')+' '+c.sourceRefs.map(r=>r.period+(r.page?' / p. '+r.page+' row '+r.row:'')).join('; ')]),
+      ...(guidance?.periodMovements?.summary?[
+        ['monthly-contributions','Verified statement movement',guidance.periodMovements.summary,'Statement movement, not return or independent GL verification.',guidance.periodMovements.rows.map(x=>x.period+' / '+x.sourceRef.document).join(' | ')]
+      ]:[]),
+      ...(guidance?.magnitude?[
+        ['observation-scale','Descriptive only',guidance.magnitude.text,'Not a materiality threshold, a return, or an approval.',guidance.magnitude.factId+' / '+guidance.magnitude.sourceRefs.map(r=>r.period+' / p. '+r.page+', row '+r.row).join('; ')]
+      ]:[])]});
+    if(workLog?.records?.length){
+      ordered.push({name:'Investigation activity',rows:[
+        ['Investigation','Sequence','Recorded locally (UTC)','Action','Period','Underlying obligation','Source locator','Evidence delivery','Evidence receipt','Evidence acceptance','Local rationale or draft text','Approval / clearance'],
+        ...workLog.records.flatMap(r=>r.sources.flatMap((o,i)=>(o.sourceRefs.length?o.sourceRefs:[null]).map((l,j)=>[
+          r.taskId,r.sequence,r.timestamp,r.status,o.period,o.obligationId,l?'Page '+l.page+', row '+l.row+' / '+l.document+' / '+l.digest:'No exact row established',
+          r.evidenceDelivery,r.evidenceReceipt,r.authorizedEvidenceAcceptance,i===0&&j===0?r.note??r.draftText:null,'Not established; evidence stays open'
+        ])))
+      ],options:{heading:1,filter:true,widths:[31,11,28,36,13,40,58,19,20,22,76,31]}});
+    }
+    return ordered;
   }
   function memoSections(){
     const f=financial(),tied=f.status==='pass';
@@ -848,6 +978,8 @@
       decision:sections[0].lines[0],executiveNarrative:narrative,
       periods:periods.map(p=>Object.fromEntries([['period',p.period],['securitiesIn',p.report.gross?.noncashIn??null],['securitiesOut',p.report.gross?.noncashOut??null],
           ...['opening','deposits','withdrawals','income','dividends','interest','exchanges','transfers','fees','market','closing','calculated','variance'].map(k=>[k,p.report[k]??null])])),
+      periodDrivers:periods.map(p=>({period:p.period,opening:p.report.opening,closing:p.report.closing,
+        funding:p.report.netExternal,investment:p.report.calculatedInvestment})),
       drivers:periods.map(p=>{const r=p.report;return p.period+' | Net funding '+amount(r.netExternal)+
         ' (deposits '+amount(r.deposits)+', withdrawals '+amount(r.withdrawals)+', other-account exchanges '+amount(r.exchanges)+
         ', securities net '+amount(r.noncashTransfers)+'); income '+amount(r.income)+', fees '+amount(r.fees)+', position movement '+amount(r.market)+'.';}),
@@ -883,15 +1015,24 @@
     return {incoming,skipped};
   }
   id('period').onchange=()=>{id('note').value='';redraw()};
-  id('exceptions').onchange=()=>{id('note').value='';showException()};
+  id('exceptions').onchange=()=>{id('note').value='';noteScope();showException()};
   id('record').onclick=()=>{
     const e=excMap.get(id('exceptions').value), note=id('note').value.trim(), choice=id('disposition').value;
     if(!e||!Object.hasOwn(disposition,choice)||note.length<8||note.length>600){text('message','Enter an evidence reference or specific next action (8–600 characters).');return}
     if(notes.length>=maxNotes){text('message','This local log has reached its limit. Export it before clearing this session.');return}
     if(e.blocking&&!controlDigest){text('message','Wait for the effective control state fingerprint before recording.');return;}
+    compilePlan();
+    // An explicit duplicate note on the exact current evidence is a no-op.
+    if(notes.some(n=>noteApplies(n,e)&&n.disposition===choice&&n.note===note)){
+      text('message','This local note is already recorded. Evidence holds are unchanged.');return;
+    }
+    const permission=workPermission('record-local-review',e.id,{choice,note},selectionRevision);
+    if(!permission?.accepted)return;
+    if(permission.duplicate){text('message','This local action is already recorded.');return;}
     notes.push({id:e.id,disposition:choice,note,at:new Date().toISOString(),...(e.blocking?{context:controlDigest}:{})});
+    planService.receipt(permission);noteEpoch++;
     id('note').value='';text('message','Local disposition recorded. Financial checks and required evidence holds are unchanged.');
-    redraw();
+    redraw();compilePlan();
   };
   id('review-export').onclick=()=>{if(sourceDigest&&(notes.length||holds.length))saveJSON('closeguard-controller-review.json',{format,sourceDigest,notes,semanticReview:semanticBundle()})};
   id('review-import').onchange=async e=>{
@@ -909,14 +1050,16 @@
       notes=[...merged.values()].sort((a,b)=>a.at.localeCompare(b.at));
       text('message','Exception log replayed for the matching statement dataset. No control status changed.'+
         (skipped?' '+skipped+' ambiguous legacy control note(s) not attached; keep the original log for manual review.':''));
-      redraw();
+      noteEpoch++;redraw();compilePlan();
     }catch(error){text('message','Import blocked: '+error.message)}
   };
   const fileScope=()=>id('period').value==='all'?'all-months':id('period').value;
-  id('workpaper').onclick=()=>{if(finalAllowed())try{
+  id('workpaper').onclick=()=>{compilePlan();const permit=workPermission('export-statement-workpaper');if(finalAllowed()&&permit?.accepted)try{
+    planService.receipt(permit);
     save('closeguard-statement-workpaper-'+fileScope()+'.xlsx',api.workbook(sheetList()),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   }catch(_){text('message','Workpaper export failed. The original Studio exports remain available.')}};
-  draftHoldsButton.onclick=()=>{if(draftHoldsAllowed())try{
+  draftHoldsButton.onclick=()=>{compilePlan();const permit=workPermission('prepare-draft');if(draftHoldsAllowed()&&permit?.accepted)try{
+    planService.receipt(permit);
     save('closeguard-DRAFT-HOLDS-all-loaded-months.xlsx',api.workbook(sheetList(true)),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
   }catch(_){text('message','Draft workpaper export failed. Final exports are still blocked; the draft memo and review backup remain available.')}};
   function semanticBundle(){
@@ -925,7 +1068,9 @@
       finalExportsAllowed:finalAllowed(),records};
   }
   $('csv').onclick=()=>{
-    if(!finalAllowed())return;
+    compilePlan();const permit=workPermission('export-statement-csv');
+    if(!finalAllowed()||!permit?.accepted)return;
+    planService.receipt(permit);
     try{
       const selected=new Set(selectedPeriods().map(p=>p.period)), basis=financial().basis;
       const prefix=basis==='synthetic-pdf'?'closeguard-synthetic-schedule-':'closeguard-statement-schedule-';
@@ -943,7 +1088,9 @@
         compatibilityProjectionNote:'Original monthly and year-to-date numeric maps support engine replay only. Use qualified financialObservations for what the source actually reports. Reload the PDF after replay.',
         rejectedPdfReplacement:pdfAttempt().status==='hold'&&pdfAttempt().kind!=='mapped-json'?pdfAttempt().financialDisposition:null,
         rejectedMappedJsonReplacement:pdfAttempt().status==='hold'&&pdfAttempt().kind==='mapped-json'?pdfAttempt().financialDisposition:null,
-        semanticReview:semanticBundle(),pdfSourceCoverage:sourceCoverage()}});
+        semanticReview:semanticBundle(),pdfSourceCoverage:sourceCoverage(),
+        appliedWorkPlanReceipt:currentPlan()?{revision:currentPlan().plan.revision,state:currentPlan().plan.state,authority:'Archive only; cannot qualify a replay',audit:planService.audit(),
+          investigationRecords:globalThis.closeguardInvestigationActions?.get(currentPlan().plan)?.records??[]}:null}});
     save(backup.replayable?'closeguard-review-v2.json':'closeguard-review-v2-archive-only.json',backup.text,'application/json');
     if(!backup.replayable)text('message','The backup was saved for archive only: it exceeds the 5 MB replay limit. Retain the original PDFs.');
     else if(backup.sidecarOmitted)text('message','The backup can be reopened, but supplemental PDF evidence was left out to meet the replay limit. Retain the memo and original PDFs.');
@@ -1001,7 +1148,7 @@
   const onReset=$('reset').onclick;
   $('reset').onclick=function(e){onReset.call(this,e);refresh()};
   id('review-import').disabled=true;
-  Promise.all([import('./controller-model.mjs'),import('./controller-exports.mjs?v=ea898db70035700a')]).then(([model,exports])=>{
-    api={...model,...exports};id('procedure').disabled=false;refresh();
+  Promise.all([import('./controller-model.mjs'),import('./controller-exports.mjs?v=ea898db70035700a'),import('./reconciliation-plan.mjs'),import('./guided-report.mjs'),import('./controller-editorial.mjs')]).then(([model,exports,applied,guided,editorial])=>{
+    api={...model,...exports};planService=applied.createPlanStore(planEvent);guidedReport=guided.buildGuidedReport;controllerEditorial=editorial.buildControllerEditorial;id('procedure').disabled=false;refresh();
   }).catch(()=>text('status','Controller tools could not initialize; original Studio remains available.'));
 })();
