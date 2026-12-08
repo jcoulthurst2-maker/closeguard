@@ -268,12 +268,16 @@ export async function controllerMemoPdf(model){
   ['Calculated closing','calculated'],['Reported closing','closing'],['Statement variance','variance']
  ];
  {
-  const page=pdf.addPage([W,H]);frame(page,1,'Executive close schedule',text(model.title)||'Brokerage statement analytics',regular,bold);
-  const badge=draft?'DRAFT  /  REQUIRED REVIEW':'STATEMENT WORKPAPER  /  REVIEW ONLY';
+  const page=pdf.addPage([W,H]);frame(page,1,'Brokerage statement review',
+   endpoint.length?'Reporting periods: '+endpoint[0]+(endpoint.length>1?' to '+endpoint.at(-1):''):'Reporting period not established',regular,bold);
+  const badge=draft?'DRAFT  /  REVIEW REQUIRED':'STATEMENT WORKPAPER  /  REVIEW ONLY';
   rect(page,X,498,bold.widthOfTextAtSize(badge,8.8)+18,18,draft?amber:pale);
   draw(page,badge,X+9,504,bold,8.8,draft?darkAmber:teal);
   let y=484;
-  const disposition=para(page,decision,X,y,bold,10.8,AREA,2,12.5);y=disposition.y-2;
+  const openHolds=intelligence?.controls?.holdCount;
+  const shortDecision=qualifiedExecutive&&draft&&Number.isSafeInteger(openHolds)&&openHolds>0?
+    'Statement balances tie. '+openHolds+' required evidence '+(openHolds===1?'item remains':'items remain')+' open. Final Excel and CSV are blocked.':decision;
+  const disposition=para(page,shortDecision,X,y,bold,10.8,AREA,2,12.5);y=disposition.y-2;
   const basis=para(page,scope,X,y,regular,9,AREA,2,10.5,muted);y=basis.y-5;
   if(disposition.short||basis.short)pending.push(['Complete scope and disposition',[decision,scope]]);
   const bridge={
@@ -293,7 +297,7 @@ export async function controllerMemoPdf(model){
      draw(page,k,x,y-10,bold,8.4,muted);draw(page,amount(v),x,y-29,bold,13,n===3?teal:ink);
     });
     y-=57;
-    y=para(page,'Investment contribution includes income, fees and position-value movement. Not an investment-return measure. Internal cash and fund sweeps are excluded from funding.',X,y,regular,9.1,AREA,2,10.6,muted).y-3;
+    y=para(page,'Investment contribution combines income, fees and changes in position value; it is not a return measure. Internal cash and fund sweeps are excluded from funding.',X,y,regular,9.1,AREA,2,10.6,muted).y-3;
    }else{
     pending.push(['Exact opening-to-closing bridge',metrics.map(([k,v])=>k+': '+amount(v))]);
     y=para(page,'Exact figures exceed the summary width. See the complete opening-to-closing bridge in the appendix.',X,y,regular,9.2,AREA,2,11,muted).y-3;
@@ -342,7 +346,7 @@ export async function controllerMemoPdf(model){
   }
   const lead=issues.find(e=>e?.kind==='equity-lifecycle'&&e?.status==='analytical-link'&&text(e.summary))??issues[0];
   if(lead&&y>=93){
-   const headline='Priority on page 2: '+financeText(lead.summary??lead.fact??lead.sourceFact);
+   const headline='Priority review (page 2): '+financeText(lead.title??lead.summary??lead.fact??lead.sourceFact);
    const ls=wrapped(headline,bold,9,AREA);
    if(ls.length<=2&&y-ls.length*11>=73)y=para(page,headline,X,y,bold,9,AREA,2,11,teal).y-4;
    else pending.push(['Priority for review',[headline]]);
@@ -350,14 +354,14 @@ export async function controllerMemoPdf(model){
   const drivers=list(model.drivers).filter(x=>text(x));
   if(drivers.length){
    let rendered=0;
-   for(const driver of drivers){
+   for(const driver of drivers.slice(-2)){
     const v=financeText(driver), lines=wrapped(v,regular,8.8,AREA);
     if(y-lines.length*10.3<82)break;
     y=para(page,v,X,y,regular,8.8,AREA,lines.length,10.3,ink).y-1;rendered++;
    }
    if(rendered<drivers.length){
-    if(y>=82)draw(page,'Remaining period drivers: see the decision appendix.',X,y,regular,8.8,teal);
-    pending.push(['Remaining period funding and investment drivers',drivers.slice(rendered).map(financeText)]);
+    if(y>=82)draw(page,'See the appendix for other periods and the workpaper for source detail.',X,y,regular,8.8,teal);
+    pending.push(['Other period funding and investment drivers',drivers.slice(0,drivers.length-rendered).map(financeText)]);
    }
   }
   rule(page,70);

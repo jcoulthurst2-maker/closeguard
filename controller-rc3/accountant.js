@@ -211,12 +211,12 @@
     const range = months.length>1?months[0]+' to '+months.at(-1):months[0]||'the previous statement';
     const match = unverifiedSource?'Matches the imported figures; the source PDF was not qualified.':
       close.dataset.financialBasis==='synthetic-pdf'?'Matches synthetic example controls only. No real statement verified.':'Matches the supplied statement controls.';
-    const holdText = match+' '+holds+' required evidence hold'+(holds===1?' remains':'s remain')+'. Final Excel and CSV exports are blocked.';
+    const holdText = match+' '+holds+' evidence '+(holds===1?'item remains':'items remain')+' open. Draft downloads are available; final exports are blocked.';
     const replacementText=failed?'Replacement was not loaded. ':pending?'Checking the replacement. ':'Replacement selected but not checked. ';
     const outcome=controlBlocked?(financial==='unavailable'?'Financial validation is unavailable.':'Does not match the supplied controls.')+' Final Excel and CSV exports are blocked.':
         unverifiedSource?match+' Reload the original PDF for qualified checks. Final Excel and CSV exports are blocked.':
         evidenceHeld?holdText:evidenceUnavailable?match+' Evidence checks are unavailable. Final Excel and CSV exports are blocked.':
-        canExport?match+' Evidence and approval may still be open.':ready?'Preparing the review and exports…':'No statement loaded. Start with Intake.';
+        canExport?match+' Evidence and approval may still be open.':ready?'Preparing the review and exports…':'Choose a case to check the statements.';
     const status = by('cg-flow-status');
     status.dataset.state = failed || blocked ? 'blocked' : pending ? 'busy' : canExport ? 'matched' : 'waiting';
     setText('cg-flow-status', preserved ? replacementText+'Review and exports still refer to '+range+'. '+outcome
@@ -246,7 +246,7 @@
       : (preserved?'Exports refer only to the previously loaded statements ('+range+'), not the replacement. ':'')+
         (controlBlocked ? 'Final exports are blocked. Return to Review or open Supporting records and recovery to document the difference.'
         : unverifiedSource ? 'This dataset is not qualified from its original PDF. Final exports are blocked. Supporting records and recovery remain available.'
-        : evidenceHeld ? (hasDraft?'Required evidence is open. Download the draft workpaper and Controller memo for review. Final exports remain blocked.':'Required evidence is open. Review the holds or use Supporting records and recovery. Final exports remain blocked.')
+        : evidenceHeld ? (hasDraft?'Use the draft workpaper and Controller memo for review. Final exports stay blocked until the required evidence is resolved.':'Required evidence is open. Review the holds or use Supporting records and recovery. Final exports remain blocked.')
         : evidenceUnavailable ? 'Final exports are blocked until evidence checks run. Use Supporting records and recovery if needed.'
         : canExport ? scope + ' will be included. Download the statement workpaper and Controller memo.'
         : 'The workpaper is not ready yet.'));

@@ -11,14 +11,14 @@ if(shell){
  for(const x of shell.closest('main').querySelectorAll(':scope > p'))x.hidden=true;
  const work=make('div','','cw-work'), rail=section('Workspace navigation'), primary=make('div','','cw-primary');
  shell.dataset.ecWorkspace='closeguard';
- head.prepend(make('p','Month-end workspace','cg-experience-kicker'));
+ head.prepend(make('p','CONTROLLER WORKSPACE','cg-experience-kicker'));
  rail.classList.add('cw-rail');
  const scope=make('p','','cw-scope');rail.append(nav,scope);
  const primaryNodes=[q('cg-practice-start'),...shell.querySelectorAll('.cg-stage'),q('cg-advanced')];
  shell.insertBefore(work,primaryNodes[0]);work.append(rail,primary);primary.append(...primaryNodes);
  head.append(status);head.append(shell.querySelector('.cg-scope'));
  const review=q('cg-panel-review'), resolve=q('cg-panel-resolve'), exportAction=q('cg-export-action'), exportPane=q('cg-panel-export');
- review.querySelector('h2').textContent='Prepare the close';
+ review.querySelector('h2').textContent='Statement results';
  const preparePanels={statement:section('Statement summary'),activity:section('Transaction workspace'),checks:section('Financial evidence'),ledger:section('Synthetic ledger comparison')};
  const prepareButtons=make('nav','','cw-subnav');prepareButtons.setAttribute('aria-label','Preparation views');
  const focusTitles={}, choices=[];
@@ -34,14 +34,15 @@ if(shell){
  }
  const brief=section('Prepared close briefing');brief.id='cg-experience-brief';brief.classList.add('cg-experience-brief');
  const briefHead=make('div','','cg-experience-head');
- const briefScope=make('p','','cg-experience-scope'),briefTitle=make('h3','Close briefing','cg-experience-title');
+ const briefScope=make('p','','cg-experience-scope'),briefTitle=make('h3','Close at a glance','cg-experience-title');
  briefHead.append(briefTitle,briefScope);
+ const decision=make('dl','','cg-decision');briefHead.append(decision);
  const briefGrid=make('div','','cg-experience-grid');
  const priorityArea=section('Priority review queue');priorityArea.classList.add('cg-experience-queue');
  const priority=section('Next required review');priority.classList.add('cw-next-required');priority.hidden=true;
  const priorityWords=make('div'),priorityTitle=make('h4','Next required review'),priorityItem=make('strong'),priorityDetail=make('p'),prioritySource=make('p','','cg-experience-locator');
  priorityWords.append(priorityTitle,priorityItem,priorityDetail,prioritySource);
- const priorityOpen=button('Review evidence',()=>{const item=requiredQueueButtons()[0];if(item)activateQueueItem(item,priorityOpen);});
+ const priorityOpen=button('Review the priority exception',()=>{const item=requiredQueueButtons()[0];if(item)activateQueueItem(item,priorityOpen);});
  priorityOpen.id='cg-experience-review';
  priority.append(priorityWords,priorityOpen);
  const noPriority=make('p','','cg-experience-empty');
@@ -57,7 +58,8 @@ if(shell){
  });periods.id='cg-experience-periods';
  shortcuts.append(periods,cash,delivery);
  briefGrid.append(priorityArea,readiness);
- brief.append(briefHead,briefGrid,shortcuts);
+ const other=make('details','','cg-analysis-tools');other.append(make('summary','More ways to inspect this close'),shortcuts,readiness);
+ brief.append(briefHead,briefGrid,other);
  review.querySelector('h2').after(brief,prepareButtons,...Object.values(preparePanels));
  preparePanels.statement.append(q('cg-period-brief'),q('cg-review-content'));
  const activity=q('cg-activity-details'), financial=q('cg-financial-details'), ledger=q('cg-ledger-section');
@@ -188,7 +190,7 @@ if(shell){
   box.setAttribute('aria-labelledby',titleId);
   const header=make('div','','cw-context-head'),title=make('h2','Review evidence');title.id=titleId;
   const body=make('div','','cw-context-body'), dismiss=button('Close',close);dismiss.setAttribute('aria-label','Close evidence panel');
-  const shortcut=button('Go to note',jumpNote), actions=make('div','','cw-context-controls');
+  const shortcut=button('Record follow-up',jumpNote), actions=make('div','','cw-context-controls');
   actions.append(shortcut,dismiss);header.append(title,actions);box.append(header,body);
   return {box,body,title,shortcut};
  }
@@ -216,7 +218,7 @@ if(shell){
   if(active&&active!==mode)restoreContext(active);
   sheetMode=mode;previousOption=q('cg-close-exceptions').value;
   const ui=phone.matches?mobile:desktop;
-  ui.title.textContent=mode==='transaction'?'Transaction evidence':'Exception inspector';
+  ui.title.textContent=mode==='transaction'?'Transaction evidence':'Exception and source evidence';
   ui.shortcut.hidden=mode!=='review';
   ui.body.append(mode==='transaction'?detail:inspectorPane);
   backToQueue.hidden=true;
@@ -240,7 +242,27 @@ if(shell){
  queue.addEventListener('click',e=>{const item=e.target.closest('button');if(e.isTrusted&&item)openSheet('review',item);});
  q('cg-step-upload').addEventListener('click',()=>closeContext(false));
  const resolveJump=button('Review outstanding evidence',()=>{const item=requiredQueueButtons()[0];if(item)activateQueueItem(item,resolveJump);else q('cg-step-resolve').click();});resolveJump.className='cw-review-jump';
- exportAction.after(resolveJump);
+ q('cg-prepare-details').after(resolveJump);
+ const toDrafts=button('Go to draft downloads',()=>{closeContext(false);q('cg-step-export').click();});
+ toDrafts.className='cw-review-jump';
+ toDrafts.hidden=true;
+ q('cg-close-message').after(toDrafts);
+ function refreshNoteNext(){
+  const v=q('cg-close-message').textContent??'';
+  toDrafts.hidden=!v.startsWith('Local disposition recorded.')||q('cg-close-draft-workpaper')?.disabled!==false;
+ }
+ new MutationObserver(refreshNoteNext).observe(q('cg-close-message'),{childList:true,characterData:true,subtree:true});
+ q('cg-close-exceptions').addEventListener('change',()=>{toDrafts.hidden=true;});
+ queue.addEventListener('click',()=>{toDrafts.hidden=true;});
+ function professionalLabels(){
+  for(const paragraph of q('cg-close-exception').querySelectorAll(':scope > p')) {
+   const value=paragraph.textContent;
+   const label=value.replace(/^Question: /,'What to confirm: ').replace(/^Proposed treatment: /,'Proposed accounting treatment: ');
+   if(label!==value)paragraph.textContent=label;
+  }
+ }
+ new MutationObserver(professionalLabels).observe(q('cg-close-exception'),{childList:true,subtree:true});
+
  const controlsAtGlance=make('dl','','cw-states');controlsAtGlance.setAttribute('aria-label','Statement control and authority status');
  readiness.append(controlsAtGlance);
  const goEvidence=button('Open exception queue',()=>{closeContext(false);q('cg-step-resolve').click();});
@@ -255,6 +277,7 @@ if(shell){
  }
  function update(){
   const has=Boolean(original&&result), close=q('cg-close-status').dataset;
+  shell.dataset.statementTie=close.financial??'unavailable';
   shell.dataset.loaded=String(has);
   const controls=original?.controls??[];
   const label=controls.length?(controls.length===1?controls[0].period:controls[0].period+'–'+controls.at(-1).period):'No statement loaded';
@@ -265,6 +288,15 @@ if(shell){
   if(briefScope.textContent!==scopeLabel)briefScope.textContent=scopeLabel;
   brief.dataset.holds=close.semantic??'unknown';
   const count=Number(close.holds)||0;
+  const chosen=shown&&shown!=='all'?controls.find(c=>c.period===shown):controls.at(-1);
+  const trusted=has&&close.financial==='tied';
+  const decisionItems=[
+   ['Reported ending value',chosen?.closing!=null?money(chosen.closing):'Not available'],
+   ['Statement checks',trusted?'Matched supplied figures':close.financial==='blocked'?'Difference requires review':close.financial==='unverified'?'Source not verified':'Not yet confirmed'],
+   ['Review readiness',close.semantic==='held'?count+' required '+(count===1?'item':'items')+' open':close.semantic==='ready'?'No evidence holds identified':'Not established']
+  ];
+  const decisionKey=JSON.stringify(decisionItems);
+  if(decision.dataset.key!==decisionKey){decision.dataset.key=decisionKey;decision.replaceChildren(...decisionItems.map(([title,value])=>{const cell=make('div');cell.append(make('dt',title),make('dd',value));return cell;}));}
   const ready=!q('cg-close-workpaper').disabled;
   const tiles=[
    ['Statement controls',({tied:'Tied to supplied figures',blocked:'Difference found',unverified:'Source not qualified',unavailable:'Check unavailable'})[close.financial]??'Not checked'],
@@ -282,7 +314,7 @@ if(shell){
   priority.hidden=!has||!first;
   noPriority.hidden=!!first;
   if(first){
-   priorityTitle.textContent=count?'Next review · '+count+' holds across loaded months':'Next required evidence';
+   priorityTitle.textContent='Start here';
    priorityItem.textContent=first.querySelector('strong')?.textContent??'Inspect the first required item';
    priorityDetail.textContent=first.dataset.nextAction??'Open the existing evidence record.';
    const active=first.dataset.exceptionId;

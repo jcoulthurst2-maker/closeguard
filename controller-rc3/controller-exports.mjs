@@ -176,7 +176,7 @@ function sheetXml(rows, options = {}) {
       const value = row[j];
       if (value == null) continue;
       const ref = cellColumn(j) + rowNo;
-      const rendered = String(value)+(options.legend&&rowNo===2&&j===0?
+      const rendered = String(value)+(options.legend&&rowNo===3&&j===0?
         ' Tab guide: green = Controller review; blue = accounting schedules; gray = supporting evidence.':'');
       if (rendered.length > 32767) throw new Error('A spreadsheet cell exceeds 32,767 characters.');
       widths[j] = (options.widths ?? [])[j] ?? Math.max(widths[j] || 12, Math.min(68, rendered.length + 3));
@@ -252,8 +252,8 @@ export function workbook(sheets) {
   const types = prolog + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>' + overrides + '</Types>';
   const overview=sheets.findIndex(s=>s.name==='Controller overview');
   const active=Math.max(0,overview);
-  const controllerTabs=new Set(['Controller overview','Resolution tracker','Review cover','Exceptions','Required evidence holds','Review log']);
-  const accountingTabs=new Set(['Rollforward','Activity','Running cash','Daily checks','Statement controls','Control comparison','YTD checks','Signed gross detail','Cash and continuity','Source manifest']);
+  const controllerTabs=new Set(['Controller overview','Resolution tracker','Exceptions','Required evidence holds']);
+  const accountingTabs=new Set(['Rollforward','Activity','Running cash','Daily checks','Statement controls','Control comparison','YTD checks','Signed gross detail','Cash and continuity']);
   const presentation=(name,i)=>({
     active:i===active,legend:i===overview,fitPrintWidth:i===overview||name==='Review cover',
     ...(i===overview?{headerHeight:52,freezeCols:1,widths:[11,13,13,13,13,13,12,13,13,13,12,11,11,29]}:

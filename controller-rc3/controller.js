@@ -570,9 +570,9 @@
     const trackerCounts=new Map();
     for(const e of tracker)trackerCounts.set(e.period,(trackerCounts.get(e.period)??0)+1);
     sheets.push({name:'Controller overview',rows:[
-      [draft?'Controller overview — DRAFT / required evidence open':'Controller overview — statement review'],
-      ['Use Resolution tracker for next actions; review notes and workbook formulas do not clear controls.'],
-      [financial().summary+' '+postingLimit],
+      [draft?'Controller overview | Draft for review':'Controller overview | Statement review'],
+      [financial().summary+(draft&&holds.length?' '+holds.length+' evidence '+(holds.length===1?'item remains':'items remain')+' open.':'')+' '+postingLimit],
+      ['Next: use Resolution tracker to obtain missing evidence. Use Rollforward and Activity to check the amounts.'],
       ['Period','Opening USD','Signed deposits USD','Signed withdrawals USD','Transfers / exchanges USD','Income USD','Signed fees USD','Valuation change USD','Calculated close USD','Reported close USD','Variance USD','Required evidence holds','Period-specific actions','Disposition'],
       ...periods.map(p=>[p.period,...['opening','deposits','withdrawals','transfers','income','fees','market','calculated','closing','variance'].map(k=>moneyCell(p.report[k])),
         holds.filter(h=>h.period===p.period).length,trackerCounts.get(p.period)??0,
@@ -618,7 +618,14 @@
         sh.options.formulas[r+':4']=[[r,2,1],first?[r,8,1]:[r-1,4,1]];
       }
     }
-    return sheets;
+    // Reader order only. Keep all worksheet names, cell coordinates and
+    // formula references intact; detailed source and control tables stay visible.
+    const readingOrder=['Controller overview','Resolution tracker','Required evidence holds','Exceptions',
+      'Rollforward','Activity','Cash and continuity','Statement controls','Control comparison','Running cash','Daily checks',
+      'YTD checks','Signed gross detail','Source manifest','Financial source fields','Financial observations',
+      'Statement wording checks','Supplemental checks','Evidence decisions','Review log','Review cover'];
+    const rank=new Map(readingOrder.map((name,n)=>[name,n]));
+    return sheets.sort((a,b)=>(rank.get(a.name)??readingOrder.length)-(rank.get(b.name)??readingOrder.length));
   }
   function memoSections(){
     const f=financial(),tied=f.status==='pass';
