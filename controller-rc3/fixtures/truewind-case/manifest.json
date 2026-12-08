@@ -4,31 +4,31 @@
     {
       "period": "2025-09",
       "file": "2025-09.pdf",
-      "sha256": "41a6964279f82eb0f6d01816159cec2695541ec06849f8d3749c29930a562d9a",
+      "sha256": "4c4bfa17d48e00f9b0f87e5973a9b3491537eed5a821ab30539a54b6066cd5e7",
       "pages": 14
     },
     {
       "period": "2025-10",
       "file": "2025-10.pdf",
-      "sha256": "c698ff7b5b55b3e56da384d2fa4b8c9faec971c7b4ba2c729a601d1f086cfe91",
+      "sha256": "212752087186c24f5c3a8db86ad07f7bb57b324b237164c6f27885ab35040c63",
       "pages": 10
     },
     {
       "period": "2025-11",
       "file": "2025-11.pdf",
-      "sha256": "82c1af8d17aaf8d971b0cd544772c24a02a18faac6e6ddf2d5d6dede48b59176",
+      "sha256": "14614b50f00af6e0439ad3aa8c076d2413cb2778f3e85384cf1ee4d888593495",
       "pages": 12
     },
     {
       "period": "2025-12",
       "file": "2025-12.pdf",
-      "sha256": "ed9b36e72f0d078b0ce5337211bbe1ce328e9f7b6914589440bb6f292a9b9a8e",
+      "sha256": "dff8d4ccc7a18e6368fb63232433140336b0f27e8220be1bbb7b9643139866ec",
       "pages": 12
     },
     {
       "period": "2026-01",
       "file": "2026-01.pdf",
-      "sha256": "e33066dc5baa4fca2f96a764e9d4250a0c40053c26a949883380b6b6e8139864",
+      "sha256": "108a1d41b5331fd33fd41aa61966c2f4a2c555e3a8c44278f4439595260be04b",
       "pages": 10
     }
   ]
