@@ -9,8 +9,8 @@ state.observe(get('pdfStatus'),{attributes:true,attributeFilter:['data-intake-st
 const token=new URLSearchParams(location.hash.slice(1)).get('private');
 const local=location.protocol==='http:'&&location.hostname==='127.0.0.1';
 if(local&&!/^[a-f0-9]{64}$/.test(token??'')){
- get('cg-environment').textContent='SYNTHETIC DEMO · PROCESSED LOCALLY';
- notice.textContent='This case is fictional. Use the private launch for authorized originals.';
+ get('cg-environment').textContent='CLOSEGUARD · PROCESSED LOCALLY';
+ notice.textContent='The prepared interview case uses redacted inputs. Use private launch for authorized originals.';
 }
 if(local&&/^[a-f0-9]{64}$/.test(token??'')){
  const tag=get('cg-start-case'), heading=get('cg-start-heading'), copy=get('cg-start-copy');

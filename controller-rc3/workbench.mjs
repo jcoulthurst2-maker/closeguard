@@ -28,21 +28,21 @@ if(loopback&&label&&hint){
 async function openPractice(batched=false){
  if(ready.disabled||complex?.disabled)return;
  const token=generation,prior=getPdfAttemptState();ready.disabled=true;if(complex)complex.disabled=true;
- by('pdfStatus').textContent=batched?'Opening five fictional statements…':'Opening the prepared fictional month…';
+ by('pdfStatus').textContent=batched?'Opening the five redacted Fidelity statements…':'Opening the prepared fictional month…';
  try{
   let documents=[{path:'./fixtures/practice-statement.pdf',name:'Practice brokerage statement.pdf',sha256:practiceHash}];
   if(batched){
-   const m=await fetch(new URL('./fixtures/complex/manifest.json',import.meta.url));
-   if(!m.ok)throw Error('The fictional case manifest is unavailable.');
-   const manifest=await m.json(), periods=['2041-01','2041-02','2041-03','2041-04','2041-05'];
-   if(!Array.isArray(manifest.documents)||manifest.documents.length!==5||!manifest.documents.every((d,i)=>d.period===periods[i]&&d.file===periods[i]+'.pdf'&&/^[a-f0-9]{64}$/.test(d.sha256)))throw Error('The fictional case is incomplete.');
-   documents=manifest.documents.map(d=>({path:'./fixtures/complex/'+d.file,name:'Fictional brokerage statement '+d.period+'.pdf',sha256:d.sha256}));
+   const m=await fetch(new URL('./fixtures/truewind-case/manifest.json',import.meta.url));
+   if(!m.ok)throw Error('The interview case is unavailable.');
+   const manifest=await m.json(), periods=['2025-09','2025-10','2025-11','2025-12','2026-01'];
+   if(!Array.isArray(manifest.documents)||manifest.documents.length!==5||!manifest.documents.every((d,i)=>d.period===periods[i]&&d.file===periods[i]+'.pdf'&&/^[a-f0-9]{64}$/.test(d.sha256)))throw Error('The interview case is incomplete.');
+   documents=manifest.documents.map(d=>({path:'./fixtures/truewind-case/'+d.file,name:'Fidelity statement '+d.period+'.pdf',sha256:d.sha256}));
   }
   const files=await Promise.all(documents.map(async d=>{
    const response=await fetch(new URL(d.path,import.meta.url));
-   if(!response.ok)throw Error('A practice statement could not be opened.');
+   if(!response.ok)throw Error('A prepared statement could not be opened.');
    const bytes=await response.arrayBuffer();
-   if(await hash(bytes)!==d.sha256)throw Error('A practice statement did not match its source fingerprint.');
+   if(await hash(bytes)!==d.sha256)throw Error('A prepared statement did not match its source fingerprint.');
    return new File([bytes],d.name,{type:'application/pdf'});
   }));
   if(token!==generation||prior!==getPdfAttemptState())return;

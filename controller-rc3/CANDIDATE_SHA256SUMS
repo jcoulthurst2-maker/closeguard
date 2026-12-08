@@ -24,7 +24,7 @@ bab78c0a0a3965b6d703d709464939883f9f7c78d14e8f98dcc2463279cec49c  ./financial-ce
 9e79e7a4fcc8dd3f4bf9a39b27d84a26dc46326e21db370b87a71a160b56a997  ./financial-constraints.mjs
 10ddc91318977666149c43d4fefad8f417713fee17c47c6cf2092e4e78399bf3  ./financial-history.mjs
 cf4a6b1aa2a0e7076ca9e8d1f5b05cf0535ad355cafe943fa25cac31d82d2549  ./first-use.css
-846e6449bafa0b68624dcde94e8682eb53cc73fe25319ce2e9216fd60c9d9f28  ./first-use.mjs
+588ad2338d98d5f98dc1fafb1b886c7086044ffb03d4e04a0bcc73eb001d5abe  ./first-use.mjs
 a4c79b978d1c711a3db9325ce72ed5196ffe6a652194fcb882db606de9b10fc7  ./fixtures/complex/2041-01.pdf
 9d2626c77330b50e72a3f2df709a5f11994d97117928921b5c8f5dc9aa58279e  ./fixtures/complex/2041-02.pdf
 831615924b633c4840f383c8aea86cf594eb38135e915be2a32760b22b46218b  ./fixtures/complex/2041-03.pdf
@@ -37,9 +37,15 @@ ef208db95b0740ee0966d8ff6c0ca79dc8f7287767ec4ca1bc99ddc4fc33d744  ./fixtures/led
 14709ced52b3fc2e3041925d320b690f3d8be6f744680eed252c00c79fabda1e  ./fixtures/practice-ledger.json
 73f98dc4fac1317c0be9f700cc5551daab2a0f0e53a0b920f66e84a557febab4  ./fixtures/practice-statement.pdf
 8ce1eea8c142f2b1d66d51eefd92810e2dcea1b5913ad1e523560c8db7cea30c  ./fixtures/synthetic.pdf
+41a6964279f82eb0f6d01816159cec2695541ec06849f8d3749c29930a562d9a  ./fixtures/truewind-case/2025-09.pdf
+c698ff7b5b55b3e56da384d2fa4b8c9faec971c7b4ba2c729a601d1f086cfe91  ./fixtures/truewind-case/2025-10.pdf
+82c1af8d17aaf8d971b0cd544772c24a02a18faac6e6ddf2d5d6dede48b59176  ./fixtures/truewind-case/2025-11.pdf
+ed9b36e72f0d078b0ce5337211bbe1ce328e9f7b6914589440bb6f292a9b9a8e  ./fixtures/truewind-case/2025-12.pdf
+e33066dc5baa4fca2f96a764e9d4250a0c40053c26a949883380b6b6e8139864  ./fixtures/truewind-case/2026-01.pdf
+a723301b298b327709bb4ca62d70ecedc2ca09d6f890fe15a3bd832bc67473bd  ./fixtures/truewind-case/manifest.json
 5bfcafbd102f2814cd0fd34e1902ce3132cec327487fda447cd487ce997f3324  ./guided-report.mjs
 578affae0a6c018ba9ee0f155386332877c454be04a66f9721a5254a8aefaf91  ./guided-workflow.css
-e029889ad088bf0fc3fa8dc84f8409ceafae277ae5417a7a0a4956293e2fe3c2  ./index.html
+0bfbafdbf932ee4a4cb9f4199b2ec0bd840abb6597f6f3acda36cd63e7722a56  ./index.html
 c0fa7c7f4111071b7f2b75a2b7c33c756321b545346a8c4332e45e641e0b87a0  ./investigation-actions.mjs
 75b16af0c749ce2b5b5844919aa71a92c5071ff6c226b8283f655990bd155519  ./ledger-review-model.mjs
 e49eef6e074f24765d5e58d7cf416608ff8da2d51578284ab150f49eac8680b3  ./ledger-review.mjs
@@ -72,4 +78,4 @@ c1fb8861eca211bf5aea574358aba7039396c0c1824c2a1477cc126d398efd89  ./vendor/pdf-l
 246b088f414359637e6403753a1e815caa4bd20e9c645be4b5ef4c89f405aafa  ./vendor/pdfjs/pdf.min.mjs
 88b29a656ecf0b104c2ef1b620be099c523be2a57f27fbb8a42bdac6b8c9a4c0  ./vendor/pdfjs/pdf.worker.min.mjs
 7e41e25a24164a56aa510debeb5ed591218adf33016cfecdca2371f591531eba  ./workbench.css
-4e3ca35ada4506d589071e24d9556d145d893603e2be46633fb6d6248d6e0873  ./workbench.mjs
+c73e359385717d190e1d6217b2cf624047be6f52a7844680a25a6221a0a733ad  ./workbench.mjs
